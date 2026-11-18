@@ -56,10 +56,16 @@ export function RemoteApp() {
             ))}
           </select>
           <button
-            onPointerDown={() => send({ type: 'stopAll' })}
-            className={`shrink-0 rounded-lg px-5 py-2.5 font-bold text-white ${playingCount ? 'bg-red-600' : 'bg-red-900/70'}`}
+            onPointerDown={() => send({ type: 'stopAll', hard: false })}
+            className={`shrink-0 rounded-lg px-3 py-2.5 font-bold text-white ${playingCount ? 'bg-amber-600' : 'bg-amber-900/60'}`}
           >
-            STOP ALL
+            FADE
+          </button>
+          <button
+            onPointerDown={() => send({ type: 'stopAll', hard: true })}
+            className={`shrink-0 rounded-lg px-3 py-2.5 font-bold text-white ${playingCount ? 'bg-red-600' : 'bg-red-900/70'}`}
+          >
+            STOP
           </button>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1">

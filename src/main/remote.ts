@@ -42,7 +42,8 @@ export interface RemoteHooks {
  *   GET  /                    tablet web UI
  *   WS   /ws                  live state, playback and commands
  *   GET|POST /api/trigger/:id fire a tile (Companion "HTTP request" action)
- *   GET|POST /api/stop-all    fade out everything (?hard=1 to cut)
+ *   GET|POST /api/fade-all    fade everything out (Fade All time from settings)
+ *   GET|POST /api/stop-all    cut everything at once
  *   GET  /api/state           boards and tiles as JSON
  *
  * Everything except the page itself needs the password: as ?key= on the URL
@@ -187,8 +188,8 @@ export class RemoteServer {
       this.hooks.command({ type: 'trigger', tileId })
       return json(200, { ok: true })
     }
-    if (path === '/api/stop-all') {
-      this.hooks.command({ type: 'stopAll', hard: url.searchParams.get('hard') === '1' })
+    if (path === '/api/fade-all' || path === '/api/stop-all') {
+      this.hooks.command({ type: 'stopAll', hard: path === '/api/stop-all' })
       return json(200, { ok: true })
     }
     if (path === '/api/state') {

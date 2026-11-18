@@ -6,6 +6,7 @@ import type { DesktopApi } from '../../../preload/api'
 export type MidiLearnTarget =
   | { kind: 'tile'; tileId: string }
   | { kind: 'stopAll' }
+  | { kind: 'fadeAll' }
   | { kind: 'masterVolume' }
   | { kind: 'cueVolume' }
 
@@ -21,7 +22,8 @@ interface Options {
   state: AppState | null
   playback: PlaybackState
   trigger: (tileId: string) => void
-  stopAll: () => void
+  /** hard: cut at once (Stop All); otherwise fade (Fade All). */
+  stopAll: (hard?: boolean) => void
   /** Called after a tile is given a pad or key (mapping mode uses it to move on). */
   onTileLearned?: (tileId: string) => void
 }
@@ -113,7 +115,8 @@ export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned 
         // A CC used as a button fires as it crosses the middle going up.
         if (!(prev < 64 && value >= 64)) return
       }
-      if (m.stopAll && sameMidiControl(m.stopAll, binding)) return stop()
+      if (m.stopAll && sameMidiControl(m.stopAll, binding)) return stop(true)
+      if (m.fadeAll && sameMidiControl(m.fadeAll, binding)) return stop(false)
       for (const tile of Object.values(st.tiles)) {
         if (tile.midi && sameMidiControl(tile.midi, binding)) fire(tile.id)
       }

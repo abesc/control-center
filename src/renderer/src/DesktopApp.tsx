@@ -243,9 +243,16 @@ export function DesktopApp() {
             Settings
           </button>
           <button
-            onClick={(e) => stopAll(e.shiftKey)}
-            title="Esc fades out everything. Shift+Esc (or shift-click) cuts immediately."
-            className={`w-36 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
+            onClick={() => stopAll(false)}
+            title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (Esc). Change the time in Settings → General.`}
+            className={`w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
+          >
+            FADE ALL
+          </button>
+          <button
+            onClick={() => stopAll(true)}
+            title="Cut everything at once (Shift+Esc)"
+            className={`w-32 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
           >
             STOP ALL{playingCount > 0 && ` (${playingCount})`}
           </button>

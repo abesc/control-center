@@ -55,9 +55,13 @@ function mergeIntegrations(base: IntegrationSettings, patch?: Partial<Integratio
  * file written by an older (or newer) version still gets every field.
  */
 export function mergeSettings(base: AppSettings, raw?: Partial<AppSettings>): AppSettings {
+  // Earlier versions had one "stop-all fade" (default 400 ms). A changed value carries over to Fade All.
+  const legacyFade = (raw as { stopAllFadeMs?: number } | undefined)?.stopAllFadeMs
+  const { stopAllFadeMs: _old, ...rest } = (raw ?? {}) as Partial<AppSettings> & { stopAllFadeMs?: number }
   return {
     ...base,
-    ...raw,
+    ...(legacyFade !== undefined && legacyFade !== 400 && rest.fadeAllMs === undefined ? { fadeAllMs: legacyFade } : {}),
+    ...rest,
     remote: { ...base.remote, ...raw?.remote },
     integrations: mergeIntegrations(base.integrations, raw?.integrations),
     normalize: { ...base.normalize, ...raw?.normalize },

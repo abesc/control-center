@@ -196,9 +196,11 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
         </p>
       </section>
       <section>
-        <span className={label}>Stop-all fade (ms)</span>
-        <NumberInput min={0} step={50} className={field} value={settings.stopAllFadeMs} onCommit={(v) => void api.updateSettings({ stopAllFadeMs: v })} />
-        <p className={hint}>Esc fades out all sounds. Shift+Esc cuts immediately. Lights are left as they are.</p>
+        <span className={label}>Fade All time (ms)</span>
+        <NumberInput min={0} step={100} className={field} value={settings.fadeAllMs} onCommit={(v) => void api.updateSettings({ fadeAllMs: v })} />
+        <p className={hint}>
+          Fade All (and Esc) fades every sound out over this long. Stop All (and Shift+Esc) cuts at once. Lights are left as they are.
+        </p>
       </section>
     </>
   )
@@ -325,7 +327,7 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
 function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi: MidiApi }) {
   const m = state.settings.midi
   const set = (patch: Partial<typeof m>): void => void api.updateSettings({ midi: { ...m, ...patch } })
-  const learnRow = (target: 'stopAll' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
+  const learnRow = (target: 'stopAll' | 'fadeAll' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
     const isLearning = midi.learning?.kind === target
     const b = m[target]
     return (
@@ -368,6 +370,7 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
           </section>
           <section className="flex flex-col gap-2 border-t border-slate-800 pt-5">
             <h3 className="text-sm font-semibold">Controls</h3>
+            {learnRow('fadeAll', 'Fade all', 'pad or button')}
             {learnRow('stopAll', 'Stop all', 'pad or button')}
             {learnRow('masterVolume', 'Master volume', 'fader or knob')}
             {learnRow('cueVolume', 'Cue volume', 'fader or knob')}
@@ -612,6 +615,7 @@ function RemoteTab({ state, api }: { state: AppState; api: DesktopApi }) {
           {state.remoteUrls.map((u) => <p key={u} className="select-all font-mono text-sky-300">{u}</p>)}
           <p className="mt-3 text-slate-400">Companion (Generic HTTP, GET):</p>
           <p className="select-all break-all font-mono text-xs text-sky-300">{state.remoteUrls[0]}/api/trigger/&lt;tile id&gt;{keyParam}</p>
+          <p className="select-all break-all font-mono text-xs text-sky-300">{state.remoteUrls[0]}/api/fade-all{keyParam}</p>
           <p className="select-all break-all font-mono text-xs text-sky-300">{state.remoteUrls[0]}/api/stop-all{keyParam}</p>
           <p className="mt-1 text-xs text-slate-500">
             Tile ids: <span className="select-all font-mono">{state.remoteUrls[0]}/api/state{keyParam}</span>

@@ -362,7 +362,8 @@ export interface AppSettings {
   cueDeviceId: string
   masterVolume: number
   cueVolume: number
-  stopAllFadeMs: number
+  /** How long Fade All (and Esc) takes. Stop All cuts at once. */
+  fadeAllMs: number
   /** Combine left and right into one channel, sent to both speakers. Files are untouched. */
   mono: { main: boolean; cue: boolean }
   /** Auto-level every sound to the same average loudness. */
@@ -471,6 +472,7 @@ export interface MidiSettings {
   /** Light pads on the controller while their tile plays (note on/off back to it). */
   feedback: boolean
   stopAll: MidiBinding | null
+  fadeAll: MidiBinding | null
   /** Faders or knobs (CC) for volumes. */
   masterVolume: MidiBinding | null
   cueVolume: MidiBinding | null
@@ -535,7 +537,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   cueDeviceId: '',
   masterVolume: 1,
   cueVolume: 0.8,
-  stopAllFadeMs: 400,
+  fadeAllMs: 2000,
   mono: { main: false, cue: false },
   normalize: { enabled: true, targetLufs: -16 },
   theme: { background: '#0b0f17', accent: '#38bdf8' },
@@ -543,7 +545,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tileStyle: 'colorful',
   tileSpacing: 'normal',
   playingHighlight: { color: '#22c55e', style: 'both' },
-  midi: { enabled: true, feedback: true, stopAll: null, masterVolume: null, cueVolume: null },
+  midi: { enabled: true, feedback: true, stopAll: null, fadeAll: null, masterVolume: null, cueVolume: null },
   clicks: {
     shortSecondClick: 'restart',
     longSecondClick: 'fadeOut',

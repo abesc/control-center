@@ -150,7 +150,7 @@ export function useDesktop() {
   }, [engine, clicks])
 
   const stopAll = useCallback(
-    (hard = false) => engine.stopAll(hard ? 0 : (stateRef.current?.settings.stopAllFadeMs ?? 400)),
+    (hard = false) => engine.stopAll(hard ? 0 : (stateRef.current?.settings.fadeAllMs ?? 2000)),
     [engine]
   )
 
