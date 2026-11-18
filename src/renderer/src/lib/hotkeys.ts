@@ -25,7 +25,9 @@ export function formatHotkey(combo: string): string {
 export const RESERVED_HOTKEYS = new Set([
   'Escape', 'Shift+Escape',
   // zoom
-  'Meta+Equal', 'Meta+Minus', 'Meta+Digit0', 'Ctrl+Equal', 'Ctrl+Minus', 'Ctrl+Digit0'
+  'Meta+Equal', 'Meta+Minus', 'Meta+Digit0', 'Ctrl+Equal', 'Ctrl+Minus', 'Ctrl+Digit0',
+  // board list
+  'Meta+Backslash', 'Ctrl+Backslash'
 ])
 
 export function isTypingTarget(target: EventTarget | null): boolean {

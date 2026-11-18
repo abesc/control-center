@@ -26,6 +26,24 @@ export function DesktopApp() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [scenesOpen, setScenesOpen] = useState(false)
+  // The board list on the left; remembered on this computer.
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem('cc-sidebar') !== 'closed'
+    } catch {
+      return true
+    }
+  })
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((open) => {
+      try {
+        localStorage.setItem('cc-sidebar', open ? 'closed' : 'open')
+      } catch {
+        /* storage unavailable: it just won't be remembered */
+      }
+      return !open
+    })
+  }, [])
   const recording = useRef(false)
   const midi = useMidi({ api, state, playback, trigger, stopAll })
   const [imageBusy, setImageBusy] = useState<string | null>(null)
@@ -94,6 +112,7 @@ export function DesktopApp() {
         if (e.code === 'Equal' || e.code === 'NumpadAdd') return (e.preventDefault(), zoom(1))
         if (e.code === 'Minus' || e.code === 'NumpadSubtract') return (e.preventDefault(), zoom(-1))
         if (e.code === 'Digit0') return (e.preventDefault(), board && void api.updateBoard(board.id, { columns: 6 }))
+        if (e.code === 'Backslash') return (e.preventDefault(), toggleSidebar())
       }
       if (e.code === 'Escape') {
         e.preventDefault()
@@ -108,7 +127,7 @@ export function DesktopApp() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [state, trigger, stopAll, zoom, board, api])
+  }, [state, trigger, stopAll, zoom, board, api, toggleSidebar])
 
   const onPress = useCallback(
     (tileId: string, e: React.PointerEvent) => {
@@ -139,7 +158,17 @@ export function DesktopApp() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-800 bg-slate-950 px-4 py-2">
+        <button
+          onClick={toggleSidebar}
+          className={`-ml-1 h-7 w-7 rounded-md text-base hover:bg-slate-800 ${sidebarOpen ? 'text-slate-300' : 'bg-slate-800 text-slate-100'}`}
+          title={sidebarOpen ? 'Hide the board list (⌘\\)' : 'Show the board list (⌘\\)'}
+          aria-label={sidebarOpen ? 'Hide the board list' : 'Show the board list'}
+          aria-expanded={sidebarOpen}
+        >
+          ☰
+        </button>
         <h1 className="mr-2 text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
+        {!sidebarOpen && board && <span className="-ml-1 text-sm text-slate-400">· {board.label}</span>}
         {board && (
           <VolumeSlider label={board.label.slice(0, 8)} value={board.volume} onChange={(v) => void api.updateBoard(board.id, { volume: v })} />
         )}
@@ -178,7 +207,7 @@ export function DesktopApp() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {(boards.length > 0 || state.settings.libraryPath) && (
+        {sidebarOpen && (boards.length > 0 || state.settings.libraryPath) && (
           <Sidebar
             boards={boards}
             activeId={board?.id ?? null}
