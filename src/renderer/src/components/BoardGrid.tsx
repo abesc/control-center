@@ -119,6 +119,28 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
     lastOrderKey.current = orderKey
   }, [orderKey, cols, gapPx, rowPx])
 
+  /**
+   * Which tile slot the pointer is over, by the grid's final layout (offsets
+   * ignore the slide animation's transforms). Hit-testing what's on screen
+   * instead would catch tiles sliding past the cursor and bounce back and forth.
+   * Gaps between tiles return null, which leaves the order alone.
+   */
+  const slotAt = (clientX: number, clientY: number): string | null => {
+    const grid = gridRef.current
+    if (!grid) return null
+    const box = grid.getBoundingClientRect()
+    const x = clientX - box.left
+    const y = clientY - box.top
+    const els = [...grid.children] as HTMLElement[]
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i]
+      if (x >= el.offsetLeft && x < el.offsetLeft + el.offsetWidth && y >= el.offsetTop && y < el.offsetTop + el.offsetHeight) {
+        return order[i]
+      }
+    }
+    return null
+  }
+
   const commit = (): void => {
     if (dragId && preview && onReorder && preview.join('|') !== idsKey) {
       onReorder(preview)
@@ -139,7 +161,16 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
           className="relative grid grid-flow-row-dense"
           style={{ gap: gapPx, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: `${rowPx}px` }}
           // Dropping in a gap between tiles still counts.
-          onDragOver={(e) => dragId && e.preventDefault()}
+          onDragOver={(e) => {
+            if (!dragId || !preview) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'move'
+            const over = slotAt(e.clientX, e.clientY)
+            if (over && over !== dragId) {
+              const next = arrayMove(preview, dragId, over)
+              if (next !== preview) setPreview(next)
+            }
+          }}
           onDrop={(e) => {
             if (!dragId) return
             e.preventDefault()
@@ -178,13 +209,8 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
                       },
                       onDragOver: (e) => {
                         e.preventDefault()
-                        // One of our tiles: push the others out of the way as it passes.
-                        if (dragId && dragId !== id && preview) {
-                          e.dataTransfer.dropEffect = 'move'
-                          const next = arrayMove(preview, dragId, id)
-                          if (next !== preview) setPreview(next)
-                          return
-                        }
+                        // One of our tiles: the grid works out where it goes (see slotAt).
+                        if (dragId) return
                         // Not one of our tiles being moved: a picture from outside.
                         if (!dragId && onDropImage && looksLikeImageDrag(e.dataTransfer)) {
                           e.dataTransfer.dropEffect = 'copy'
