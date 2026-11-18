@@ -20,6 +20,7 @@ import type { DesktopApi, SpotifyDeviceInfo } from '../../../preload/api'
 import { field, label } from './ActionEditor'
 import { NumberInput, TextInput } from './Field'
 import { VolumeSlider } from './VolumeSlider'
+import { ProfileTab } from './ProfileTab'
 import { MODIFIER_LABELS } from '@/lib/clicks'
 import { describeMidi, type MidiLearnTarget } from '@/lib/useMidi'
 
@@ -32,7 +33,7 @@ interface Props {
   onClose: () => void
 }
 
-const TABS = ['General', 'Appearance', 'Clicks', 'MIDI', 'Remote', 'Lighting', 'Outlets', 'Spotify'] as const
+const TABS = ['General', 'Appearance', 'Clicks', 'MIDI', 'Remote', 'Lighting', 'Outlets', 'Spotify', 'Profile'] as const
 type Tab = (typeof TABS)[number]
 
 const hint = 'mt-1 text-xs text-slate-500'
@@ -61,24 +62,25 @@ export function SettingsDialog({ state, api, midi, onClose }: Props) {
       <div
         role="dialog"
         aria-label="Settings"
-        className="flex h-[min(720px,100%)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-950"
+        className="flex h-[min(720px,100%)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-950"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 pt-4">
-          <div className="flex gap-1" role="tablist">
+        <div className="flex items-center gap-2 border-b border-slate-800 px-4 pt-4">
+          {/* Scrolls sideways if the window is too narrow for every tab; the close button stays put. */}
+          <div className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto" role="tablist">
             {TABS.map((t) => (
               <button
                 key={t}
                 role="tab"
                 aria-selected={tab === t}
                 onClick={() => setTab(t)}
-                className={`border-b-2 px-3 pb-3 text-sm ${tab === t ? 'border-sky-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+                className={`shrink-0 whitespace-nowrap border-b-2 px-2.5 pb-3 text-sm ${tab === t ? 'border-sky-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
               >
                 {t}
               </button>
             ))}
           </div>
-          <button onClick={onClose} className="mb-3 rounded px-2 text-slate-400 hover:bg-slate-800" aria-label="Close">✕</button>
+          <button onClick={onClose} className="mb-3 shrink-0 rounded px-2 text-slate-400 hover:bg-slate-800" aria-label="Close">✕</button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6">
           {tab === 'General' && <GeneralTab state={state} api={api} />}
@@ -88,6 +90,7 @@ export function SettingsDialog({ state, api, midi, onClose }: Props) {
           {tab === 'Remote' && <RemoteTab state={state} api={api} />}
           {tab === 'Lighting' && <LightingTab integrations={integrations} set={setIntegrations} api={api} />}
           {tab === 'Outlets' && <OutletsTab integrations={integrations} set={setIntegrations} api={api} />}
+          {tab === 'Profile' && <ProfileTab api={api} />}
           {tab === 'Spotify' && <SpotifyTab state={state} set={setIntegrations} api={api} />}
         </div>
       </div>

@@ -7,8 +7,9 @@ import type { AppSettings, AppState, BoardSettings, DeviceAction, ImageResult, P
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { Library } from './library'
+import { extractProfile, listSounds, PROFILE_FORMAT, type ProfileManifest, type ProfileParts, readManifest, writeProfile } from './profile'
 import { RemoteServer } from './remote'
-import { Store, storeFile } from './store'
+import { type Layout, Store, storeFile } from './store'
 
 // CC_USER_DATA points the app at a separate settings folder (testing, or a second profile).
 if (process.env.CC_USER_DATA) app.setPath('userData', process.env.CC_USER_DATA)
@@ -372,6 +373,118 @@ function registerIpc(): void {
     } finally {
       autoFillRunning = false
       win?.webContents.send('images:progress', null)
+    }
+  })
+
+  // ---- profiles: export and import ----
+  const sendProgress = (p: unknown): void => win?.webContents.send('profile:progress', p)
+  const referencedImages = (): { name: string; full: string }[] =>
+    [...new Set(Object.values(store.exportLayout().tiles).map((t) => t.image).filter((n): n is string => !!n))]
+      .map((name) => ({ name, full: join(imagesDir, name) }))
+      .filter((i) => existsSync(i.full))
+
+  ipcMain.handle('profile:info', () => {
+    const sounds = listSounds(library.path)
+    return { soundCount: sounds.length, soundBytes: sounds.reduce((a, s) => a + s.size, 0), imageCount: referencedImages().length, libraryPath: library.path }
+  })
+
+  ipcMain.handle('profile:export', async (_e, parts: ProfileParts) => {
+    if (!win) return { canceled: true }
+    const date = new Date().toISOString().slice(0, 10)
+    const pick = await dialog.showSaveDialog(win, {
+      title: 'Export profile',
+      defaultPath: join(app.getPath('documents'), `Control Center profile ${date}.ccprofile`),
+      filters: [{ name: 'Control Center profile', extensions: ['ccprofile'] }]
+    })
+    if (pick.canceled || !pick.filePath) return { canceled: true }
+    try {
+      const layout = store.exportLayout()
+      const images = parts.images ? referencedImages() : []
+      const sounds = parts.sounds && library.path ? listSounds(library.path).map((s) => ({ ...s, full: join(library.path!, s.rel) })) : []
+      const manifest: ProfileManifest = {
+        format: PROFILE_FORMAT,
+        version: 1,
+        created: new Date().toISOString(),
+        appVersion: app.getVersion(),
+        includes: { ...parts, images: images.length > 0, sounds: sounds.length > 0 },
+        counts: {
+          tiles: Object.keys(layout.tiles).length,
+          boards: Object.keys(layout.boards).length,
+          scenes: layout.scenes.length,
+          images: images.length,
+          sounds: sounds.length,
+          soundBytes: sounds.reduce((a, s) => a + s.size, 0)
+        }
+      }
+      await writeProfile(
+        {
+          dest: pick.filePath,
+          manifest,
+          settingsJson: parts.settings ? store.exportSettings() : undefined,
+          layoutJson: parts.layout ? layout : undefined,
+          images,
+          sounds
+        },
+        sendProgress
+      )
+      return { path: pick.filePath, manifest }
+    } catch (err) {
+      return { error: errorText(err) }
+    } finally {
+      sendProgress(null)
+    }
+  })
+
+  ipcMain.handle('profile:open', async () => {
+    if (!win) return { canceled: true }
+    const pick = await dialog.showOpenDialog(win, {
+      title: 'Import profile',
+      properties: ['openFile'],
+      filters: [{ name: 'Control Center profile', extensions: ['ccprofile', 'zip'] }]
+    })
+    const path = pick.filePaths[0]
+    if (pick.canceled || !path) return { canceled: true }
+    try {
+      return { path, manifest: await readManifest(path) }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
+
+  ipcMain.handle('profile:import', async (_e, path: string, want: ProfileParts) => {
+    if (!win) return { canceled: true }
+    try {
+      const manifest = await readManifest(path)
+      let soundsDir: string | null = null
+      if (want.sounds && manifest.includes.sounds) {
+        const pick = await dialog.showOpenDialog(win, {
+          title: 'Where should the sound files go?',
+          message: 'Choose or create a folder for the imported sounds. It becomes the sound library.',
+          buttonLabel: 'Put sounds here',
+          properties: ['openDirectory', 'createDirectory']
+        })
+        if (pick.canceled || !pick.filePaths[0]) return { canceled: true }
+        soundsDir = pick.filePaths[0]
+      }
+      // Keep what's there now, in case the import isn't what was wanted.
+      const backup = join(app.getPath('userData'), 'backups', `before-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+      store.backupTo(backup)
+
+      const got = await extractProfile(path, { want, imagesDir, soundsDir }, want.sounds ? manifest.counts.soundBytes : 0, sendProgress)
+      store.importProfile({
+        settings: got.settingsJson as Partial<AppSettings> | undefined,
+        layout: got.layoutJson as Partial<Layout> | undefined,
+        libraryPath: soundsDir ?? undefined
+      })
+      const dropped = store.forgetMissingImages((name) => existsSync(join(imagesDir, name)))
+      // Rescan, so imported tiles find their sound files by path or by content.
+      await library.start(store.settings.libraryPath)
+      await applyRemoteSettings()
+      return { images: got.images, sounds: got.sounds, droppedImages: dropped, backup, libraryPath: store.settings.libraryPath }
+    } catch (err) {
+      return { error: errorText(err) }
+    } finally {
+      sendProgress(null)
     }
   })
 

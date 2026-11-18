@@ -11,6 +11,20 @@ import type {
   Tile
 } from '../shared/types'
 
+export interface ProfileParts {
+  settings: boolean
+  layout: boolean
+  images: boolean
+  sounds: boolean
+}
+
+export interface ProfileManifestInfo {
+  created: string
+  appVersion: string
+  includes: ProfileParts
+  counts: { tiles: number; boards: number; scenes: number; images: number; sounds: number; soundBytes: number }
+}
+
 export interface SpotifyDeviceInfo {
   id: string
   name: string
@@ -56,6 +70,14 @@ export interface DesktopApi {
   /** Save (or clear, with '') the Brave Search key. Resolves to an error message, or null. */
   setImageSearchKey(key: string): Promise<string | null>
   onImagesProgress(cb: (p: { done: number; total: number; title: string } | null) => void): () => void
+  profileInfo(): Promise<{ soundCount: number; soundBytes: number; imageCount: number; libraryPath: string | null }>
+  exportProfile(parts: ProfileParts): Promise<{ canceled?: boolean; error?: string; path?: string; manifest?: ProfileManifestInfo }>
+  openProfile(): Promise<{ canceled?: boolean; error?: string; path?: string; manifest?: ProfileManifestInfo }>
+  importProfile(
+    path: string,
+    parts: ProfileParts
+  ): Promise<{ canceled?: boolean; error?: string; images?: number; sounds?: number; droppedImages?: number; backup?: string; libraryPath?: string | null }>
+  onProfileProgress(cb: (p: { phase: 'export' | 'import'; doneBytes: number; totalBytes: number; file: string } | null) => void): () => void
   spotifyConnect(): Promise<string | null>
   spotifyDisconnect(): Promise<void>
   spotifyDevices(): Promise<{ devices?: SpotifyDeviceInfo[]; error?: string }>

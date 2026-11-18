@@ -50,6 +50,31 @@ function mergeIntegrations(base: IntegrationSettings, patch?: Partial<Integratio
   }
 }
 
+/**
+ * Settings on top of a base, one level deep for the grouped settings, so a
+ * file written by an older (or newer) version still gets every field.
+ */
+export function mergeSettings(base: AppSettings, raw?: Partial<AppSettings>): AppSettings {
+  return {
+    ...base,
+    ...raw,
+    remote: { ...base.remote, ...raw?.remote },
+    integrations: mergeIntegrations(base.integrations, raw?.integrations),
+    normalize: { ...base.normalize, ...raw?.normalize },
+    clicks: { ...base.clicks, ...raw?.clicks, modifiers: { ...base.clicks.modifiers, ...raw?.clicks?.modifiers } },
+    theme: { ...base.theme, ...raw?.theme },
+    tileDisplay: { ...base.tileDisplay, ...raw?.tileDisplay },
+    midi: { ...base.midi, ...raw?.midi }
+  }
+}
+
+/** Tiles, boards and scenes: everything about the board layout except settings. */
+export interface Layout {
+  tiles: Record<string, Tile>
+  boards: Record<string, BoardSettings>
+  scenes: Scene[]
+}
+
 export interface FileInfo {
   path: string
   fingerprint: string
@@ -89,12 +114,7 @@ export class Store {
       if ((raw.version ?? 1) < 2) migrateV1(raw.tiles ?? {})
       return {
         version: 2,
-        settings: {
-          ...empty.settings,
-          ...raw.settings,
-          remote: { ...empty.settings.remote, ...raw.settings?.remote },
-          integrations: mergeIntegrations(empty.settings.integrations, raw.settings?.integrations)
-        },
+        settings: mergeSettings(empty.settings, raw.settings),
         tiles: raw.tiles ?? {},
         boards: raw.boards ?? {},
         scenes: raw.scenes ?? [],
@@ -145,6 +165,62 @@ export class Store {
       integrations: mergeIntegrations(this.data.settings.integrations, patch.integrations)
     }
     this.changed()
+  }
+
+  // ---- profiles (export / import) ------------------------------------------
+
+  /** Settings to share: no secrets, and nothing that only fits this computer. */
+  exportSettings(): Partial<AppSettings> {
+    const { libraryPath: _lib, mainDeviceId: _main, cueDeviceId: _cue, ...rest } = this.data.settings
+    return rest
+  }
+
+  exportLayout(): Layout {
+    return { tiles: this.data.tiles, boards: this.data.boards, scenes: this.data.scenes }
+  }
+
+  /** The whole saved state, secrets included, for a local backup before an import. */
+  backupTo(file: string): void {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(this.data, null, 2))
+  }
+
+  /**
+   * Replace settings and/or layout from a profile. The library folder and audio
+   * devices stay as they are on this computer unless a new library is given.
+   */
+  importProfile(parts: { settings?: Partial<AppSettings>; layout?: Partial<Layout>; libraryPath?: string }): void {
+    if (parts.settings) {
+      const keep = this.data.settings
+      this.data.settings = {
+        ...mergeSettings(DEFAULT_SETTINGS, parts.settings),
+        libraryPath: keep.libraryPath,
+        mainDeviceId: keep.mainDeviceId,
+        cueDeviceId: keep.cueDeviceId
+      }
+    }
+    if (parts.layout) {
+      this.data.tiles = parts.layout.tiles ?? {}
+      this.data.boards = parts.layout.boards ?? {}
+      this.data.scenes = parts.layout.scenes ?? []
+    }
+    if (parts.libraryPath) this.data.settings.libraryPath = parts.libraryPath
+    this.changed()
+  }
+
+  /** Drop references to tile images that aren't on disk (e.g. a layout imported without its images). */
+  forgetMissingImages(exists: (name: string) => boolean): number {
+    let n = 0
+    for (const t of Object.values(this.data.tiles)) {
+      if (t.image && !exists(t.image)) {
+        t.image = null
+        t.imageCredit = undefined
+        t.imageAuto = undefined
+        n++
+      }
+    }
+    if (n) this.changed()
+    return n
   }
 
   get scenes(): Scene[] {
