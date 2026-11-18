@@ -265,6 +265,7 @@ export function DesktopApp() {
                 cuePlayback={cuePlayback}
                 columns={board.columns}
                 displayDefaults={state.settings.tileDisplay}
+                highlight={state.settings.playingHighlight}
                 editing={editing}
                 selectedId={selectedId}
                 onPress={onPress}

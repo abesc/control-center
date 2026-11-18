@@ -64,6 +64,7 @@ export function mergeSettings(base: AppSettings, raw?: Partial<AppSettings>): Ap
     clicks: { ...base.clicks, ...raw?.clicks, modifiers: { ...base.clicks.modifiers, ...raw?.clicks?.modifiers } },
     theme: { ...base.theme, ...raw?.theme },
     tileDisplay: { ...base.tileDisplay, ...raw?.tileDisplay },
+    playingHighlight: { ...base.playingHighlight, ...raw?.playingHighlight },
     midi: { ...base.midi, ...raw?.midi }
   }
 }

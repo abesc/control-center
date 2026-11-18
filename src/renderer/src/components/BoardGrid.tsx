@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { type Board, type PlaybackState, type Tile, type TileDisplay } from '@shared/types'
+import { type Board, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay } from '@shared/types'
 import { TileButton } from './TileButton'
 import { looksLikeImageDrag } from '@/lib/imageDrop'
 
@@ -15,6 +15,7 @@ interface Props {
   /** Fixed column count (desktop zoom), or a minimum tile width in px (tablet zoom). */
   columns: number | { minTilePx: number }
   displayDefaults: TileDisplay
+  highlight: PlayingHighlight
   editing?: boolean
   selectedId?: string | null
   onPress: (tileId: string, e: React.PointerEvent) => void
@@ -23,7 +24,7 @@ interface Props {
   onDropImage?: (tileId: string, dt: DataTransfer) => void
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -67,6 +68,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               key={id}
               tile={tiles[id]}
               display={tiles[id].display ?? displayDefaults}
+              highlight={highlight}
               cellPx={cellPx}
               playback={playback[id]}
               cuePlaying={!!cuePlayback?.[id]}

@@ -1,4 +1,4 @@
-import { ACTION_ICONS, type Tile, type TileDisplay, type TilePlayback } from '@shared/types'
+import { ACTION_ICONS, type PlayingHighlight, type Tile, type TileDisplay, type TilePlayback, highlightShadow } from '@shared/types'
 import { formatHotkey } from '@/lib/hotkeys'
 import { imageUrl } from '@/lib/media'
 
@@ -12,6 +12,7 @@ const SPAN: Record<Tile['tileSize'], string> = {
 interface Props {
   tile: Tile
   display: TileDisplay
+  highlight: PlayingHighlight
   /** Width of one grid cell, so text and emoji scale with zoom. */
   cellPx: number
   playback?: TilePlayback
@@ -26,7 +27,7 @@ export function fileNameOf(tile: Tile): string {
   return tile.path ? (tile.path.split('/').pop() ?? '').replace(/\.[^.]+$/, '') : ''
 }
 
-export function TileButton({ tile, display, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
+export function TileButton({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
   const playing = !!playback && !playback.paused
   const paused = !!playback?.paused
   const audio = tile.actions.find((a) => a.type === 'audio')
@@ -64,11 +65,12 @@ export function TileButton({ tile, display, cellPx, playback, cuePlaying, select
         'select-none text-white shadow-md transition-[transform,box-shadow] duration-75 active:scale-[0.97]',
         'focus-visible:ring-2 focus-visible:ring-sky-300',
         SPAN[tile.tileSize],
-        playing ? 'ring-4 ring-white/90' : paused ? 'ring-4 ring-amber-300/80' : '',
+        // Playing: the highlight from Settings → Appearance (box-shadow, below). Paused: amber.
+        paused ? 'ring-4 ring-amber-300/80' : '',
         selected ? 'outline-dashed outline-2 outline-offset-2 outline-sky-400' : 'outline-none',
         editing ? 'cursor-grab' : 'cursor-pointer'
       ].join(' ')}
-      style={{ backgroundColor: tile.color }}
+      style={{ backgroundColor: tile.color, boxShadow: playing ? highlightShadow(highlight) : undefined, zIndex: playing ? 1 : undefined }}
       title={tile.path || tile.title}
       aria-label={tile.title}
       {...dragProps}
@@ -125,7 +127,7 @@ export function TileButton({ tile, display, cellPx, playback, cuePlaying, select
 
       {playback && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5 bg-black/40">
-          <div className="h-full bg-white" style={{ width: `${Math.min(100, playback.progress * 100)}%` }} />
+          <div className="h-full" style={{ width: `${Math.min(100, playback.progress * 100)}%`, backgroundColor: paused ? '#fcd34d' : highlight.color }} />
           {playback.durationSec > 0 &&
             cueTimes
               .filter((t) => t >= 0 && t <= playback.durationSec)

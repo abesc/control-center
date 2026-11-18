@@ -8,6 +8,9 @@ import {
   LONG_SOUND_SEC,
   SECOND_CLICK_LABELS,
   THEME_PRESETS,
+  HIGHLIGHT_PRESETS,
+  type PlayingHighlight,
+  highlightShadow,
   type TileDisplay,
   type IntegrationSettings,
   type OutletDevice,
@@ -224,6 +227,8 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
         <p className={hint}>Panels and text are worked out from the background, so light backgrounds work too. The tablet remote follows these colors.</p>
       </section>
 
+      <PlayingSection state={state} api={api} />
+
       <ImageSearchSection state={state} api={api} />
 
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
@@ -319,6 +324,56 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
         </>
       )}
     </>
+  )
+}
+
+function PlayingSection({ state, api }: { state: AppState; api: DesktopApi }) {
+  const h = state.settings.playingHighlight
+  const set = (patch: Partial<PlayingHighlight>): void => void api.updateSettings({ playingHighlight: { ...h, ...patch } })
+  return (
+    <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+      <h3 className="text-sm font-semibold">Playing sounds</h3>
+      <div className="flex items-center gap-6">
+        {/* A sample tile, drawn the way a playing one will look. */}
+        <div
+          className="relative flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl text-xs font-semibold text-white"
+          style={{ backgroundColor: '#1d4ed8', boxShadow: highlightShadow(h) }}
+        >
+          Playing
+          <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/40">
+            <div className="h-full w-3/5" style={{ backgroundColor: h.color }} />
+          </div>
+        </div>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {HIGHLIGHT_PRESETS.map((c) => (
+              <button
+                key={c}
+                onClick={() => set({ color: c })}
+                className={`h-6 w-6 rounded-md ${h.color === c ? 'ring-2 ring-sky-400 ring-offset-2 ring-offset-slate-950' : ''}`}
+                style={{ backgroundColor: c }}
+                aria-label={`Highlight color ${c}`}
+              />
+            ))}
+            <input type="color" value={h.color} onChange={(e) => set({ color: e.target.value })} className="h-6 w-8 cursor-pointer rounded bg-transparent" aria-label="Custom highlight color" />
+          </div>
+          <div className="flex gap-1" role="radiogroup" aria-label="Highlight style">
+            {(['outline', 'glow', 'both'] as const).map((style) => (
+              <button
+                key={style}
+                role="radio"
+                aria-checked={h.style === style}
+                onClick={() => set({ style })}
+                className={`rounded-md px-3 py-1 text-sm capitalize ${h.style === style ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+              >
+                {style === 'both' ? 'Outline + glow' : style}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className={hint}>Also colors the progress bar. Paused sounds keep an amber outline. The tablet shows the same.</p>
+    </section>
   )
 }
 

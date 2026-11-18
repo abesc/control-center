@@ -366,6 +366,7 @@ export interface AppSettings {
   clicks: ClickSettings
   theme: ThemeSettings
   tileDisplay: TileDisplay
+  playingHighlight: PlayingHighlight
   midi: MidiSettings
   remote: { enabled: boolean; port: number; password: string }
   integrations: IntegrationSettings
@@ -483,6 +484,22 @@ export interface TileDisplay {
 
 export const DEFAULT_TILE_DISPLAY: TileDisplay = { image: true, emoji: true, title: true, fileName: false }
 
+/** How a tile looks while its sound plays. */
+export interface PlayingHighlight {
+  /** #rrggbb */
+  color: string
+  style: 'outline' | 'glow' | 'both'
+}
+
+export const HIGHLIGHT_PRESETS = ['#22c55e', '#ffffff', '#facc15', '#22d3ee', '#ef4444', '#d946ef']
+
+/** CSS box-shadow for a playing tile. */
+export function highlightShadow(h: PlayingHighlight): string {
+  const outline = `0 0 0 4px ${h.color}`
+  const glow = `0 0 22px 6px ${h.color}`
+  return h.style === 'outline' ? outline : h.style === 'glow' ? glow : `${outline}, ${glow}`
+}
+
 export interface ThemeSettings {
   /** #rrggbb page background; panels and text are derived from it. */
   background: string
@@ -509,6 +526,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   normalize: { enabled: true, targetLufs: -16 },
   theme: { background: '#0b0f17', accent: '#38bdf8' },
   tileDisplay: DEFAULT_TILE_DISPLAY,
+  playingHighlight: { color: '#22c55e', style: 'both' },
   midi: { enabled: true, feedback: true, stopAll: null, masterVolume: null, cueVolume: null },
   clicks: {
     shortSecondClick: 'restart',
