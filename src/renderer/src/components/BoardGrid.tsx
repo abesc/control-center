@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { type Board, type PlaybackState, type Tile, type TileDisplay } from '@shared/types'
 import { TileButton } from './TileButton'
+import { looksLikeImageDrag } from '@/lib/imageDrop'
 
 const GAP_PX = 12
 /** Row height as a share of column width: tiles are a little wider than tall. */
@@ -18,10 +19,13 @@ interface Props {
   selectedId?: string | null
   onPress: (tileId: string, e: React.PointerEvent) => void
   onReorder?: (order: string[]) => void
+  /** Edit mode: a picture dragged in from a browser or the desktop, dropped on a tile. */
+  onDropImage?: (tileId: string, dt: DataTransfer) => void
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, editing, selectedId, onPress, onReorder }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
+  const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const ids = board.tileIds.filter((id) => tiles[id])
@@ -66,7 +70,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               cellPx={cellPx}
               playback={playback[id]}
               cuePlaying={!!cuePlayback?.[id]}
-              selected={selectedId === id}
+              selected={selectedId === id || imageOver === id}
               editing={editing}
               onPress={(e) => onPress(id, e)}
               dragProps={
@@ -75,10 +79,20 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
                       draggable: true,
                       onDragStart: () => setDragId(id),
                       onDragEnd: () => setDragId(null),
-                      onDragOver: (e) => e.preventDefault(),
+                      onDragOver: (e) => {
+                        e.preventDefault()
+                        // Not one of our tiles being moved: a picture from outside.
+                        if (!dragId && onDropImage && looksLikeImageDrag(e.dataTransfer)) {
+                          e.dataTransfer.dropEffect = 'copy'
+                          setImageOver(id)
+                        }
+                      },
+                      onDragLeave: () => setImageOver((cur) => (cur === id ? null : cur)),
                       onDrop: (e) => {
                         e.preventDefault()
-                        drop(id)
+                        setImageOver(null)
+                        if (dragId) drop(id)
+                        else onDropImage?.(id, e.dataTransfer)
                       }
                     }
                   : undefined

@@ -9,6 +9,7 @@ import { VolumeSlider } from '@/components/VolumeSlider'
 import { NowPlaying } from '@/components/NowPlaying'
 import { clickModeFor } from '@/lib/clicks'
 import { comboFromEvent, isTypingTarget } from '@/lib/hotkeys'
+import { imageFrom, type IncomingImage } from '@/lib/imageDrop'
 import { useDesktop } from '@/lib/useDesktop'
 import { useMidi } from '@/lib/useMidi'
 
@@ -27,6 +28,32 @@ export function DesktopApp() {
   const [scenesOpen, setScenesOpen] = useState(false)
   const recording = useRef(false)
   const midi = useMidi({ api, state, playback, trigger, stopAll })
+  const [imageBusy, setImageBusy] = useState<string | null>(null)
+
+  /** Put a dropped or pasted picture on a tile. */
+  const applyImage = useCallback(
+    async (tileId: string, incoming: IncomingImage | null) => {
+      if (!incoming) return setImagesResult('That wasn’t an image. Drag the picture itself, or copy it (Copy Image).')
+      setImageBusy(tileId)
+      const err = incoming.kind === 'bytes'
+        ? await api.imageFromBytes(tileId, incoming.bytes, incoming.type)
+        : await api.imageFromUrl(tileId, incoming.url)
+      setImageBusy(null)
+      setImagesResult(err)
+    },
+    [api]
+  )
+
+  // ⌘V / Ctrl+V in edit mode puts the clipboard's picture on the selected tile.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent): void => {
+      if (!editing || !selectedId || isTypingTarget(e.target) || !e.clipboardData) return
+      e.preventDefault()
+      void imageFrom(e.clipboardData).then((img) => (img ? applyImage(selectedId, img) : void api.pasteImage(selectedId).then(setImagesResult)))
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [editing, selectedId, applyImage, api])
   const [imagesProgress, setImagesProgress] = useState<{ done: number; total: number; title: string } | null>(null)
   const [imagesResult, setImagesResult] = useState<string | null>(null)
   useEffect(() => api.onImagesProgress(setImagesProgress), [api])
@@ -177,10 +204,11 @@ export function DesktopApp() {
                   onChange={(p) => void api.updateBoard(board.id, p)}
                   onAddTile={async () => setSelectedId(await api.createTile(board.id))}
                   imagesProgress={imagesProgress}
-                  onFindImages={async () => {
-                    const r = await api.autoFillImages(board.id)
+                  onFindImages={async (replaceFound) => {
+                    const r = await api.autoFillImages(board.id, replaceFound)
                     setImagesResult(r.error ? r.error : `Added ${r.found} image${r.found === 1 ? '' : 's'}${r.none ? `; no match for ${r.none}` : ''}.`)
                   }}
+                  imageSearch={state.imageSearch}
                   imagesResult={imagesResult}
                   onDelete={() => {
                     void api.deleteBoard(board.id)
@@ -200,6 +228,10 @@ export function DesktopApp() {
                 selectedId={selectedId}
                 onPress={onPress}
                 onReorder={(order) => void api.updateBoard(board.id, { order })}
+                onDropImage={(tileId, dt) => {
+                  setSelectedId(tileId)
+                  void imageFrom(dt).then((img) => applyImage(tileId, img))
+                }}
               />
             </>
           )}
@@ -215,6 +247,11 @@ export function DesktopApp() {
             clicks={state.settings.clicks}
             displayDefaults={state.settings.tileDisplay}
             onSearchImages={(q) => api.searchImages(q)}
+            imageSearch={state.imageSearch}
+            imageBusy={imageBusy === selected.id}
+            onImageUrl={(url) => applyImage(selected.id, { kind: 'url', url })}
+            onPasteImage={async () => setImagesResult(await api.pasteImage(selected.id))}
+            onDropImage={(dt) => void imageFrom(dt).then((img) => applyImage(selected.id, img))}
             onUseImage={(r) => api.useImage(selected.id, r)}
             midi={midi}
             playback={playback[selected.id]}
@@ -271,7 +308,8 @@ interface BoardBarProps {
   board: Board
   imagesProgress: { done: number; total: number; title: string } | null
   imagesResult: string | null
-  onFindImages: () => void
+  onFindImages: (replaceFound: boolean) => void
+  imageSearch: 'brave' | 'wikimedia'
   /** True when the board has no sound files, only custom tiles. */
   canDelete: boolean
   onChange: (p: Partial<Board>) => void
@@ -279,7 +317,8 @@ interface BoardBarProps {
   onDelete: () => void
 }
 
-function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, imagesProgress, imagesResult, onFindImages }: BoardBarProps) {
+function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, imagesProgress, imagesResult, onFindImages, imageSearch }: BoardBarProps) {
+  const [replaceFound, setReplaceFound] = useState(false)
   const [name, setName] = useState(board.name ?? '')
   const [tags, setTags] = useState(board.tags.join(', '))
   useEffect(() => {
@@ -324,14 +363,20 @@ function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, ima
       <button onClick={onAddTile} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700">
         + Add tile
       </button>
-      <button
-        onClick={onFindImages}
-        disabled={!!imagesProgress}
-        className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700 disabled:opacity-60"
-        title="Look up a free-licensed picture for each tile that has none (Wikimedia Commons)"
-      >
-        {imagesProgress ? `Finding images ${imagesProgress.done + 1}/${imagesProgress.total}…` : '🖼 Find images'}
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => onFindImages(replaceFound)}
+          disabled={!!imagesProgress}
+          className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700 disabled:opacity-60"
+          title={imageSearch === 'brave' ? 'Search “meme + tile name” with Brave for each tile' : 'Wikimedia Commons (add a Brave key in Settings → Appearance for meme pictures)'}
+        >
+          {imagesProgress ? `Finding images ${imagesProgress.done + 1}/${imagesProgress.total}…` : '🖼 Find images'}
+        </button>
+        <label className="flex items-center gap-1 text-slate-400" title="Also replace pictures an earlier automatic lookup chose. Pictures you added yourself are never replaced.">
+          <input type="checkbox" checked={replaceFound} onChange={(e) => setReplaceFound(e.target.checked)} className="accent-sky-400" />
+          redo earlier picks
+        </label>
+      </div>
       {imagesResult && !imagesProgress && <span className="text-xs text-slate-400">{imagesResult}</span>}
       {canDelete && (
         <button onClick={onDelete} className="rounded-md px-3 py-1.5 text-sm text-red-300 hover:bg-red-950">

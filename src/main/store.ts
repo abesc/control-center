@@ -36,6 +36,8 @@ export interface SpotifySecrets {
 
 interface Secrets {
   spotify?: SpotifySecrets
+  /** Brave Search API key for tile images. */
+  braveKey?: string
 }
 
 function mergeIntegrations(base: IntegrationSettings, patch?: Partial<IntegrationSettings>): IntegrationSettings {
@@ -164,6 +166,15 @@ export class Store {
 
   deleteScene(id: string): void {
     this.data.scenes = this.data.scenes.filter((sc) => sc.id !== id)
+    this.changed()
+  }
+
+  get imageSearchKey(): string {
+    return this.data.secrets.braveKey ?? ''
+  }
+
+  setImageSearchKey(key: string): void {
+    this.data.secrets.braveKey = key || undefined
     this.changed()
   }
 
@@ -319,7 +330,8 @@ export class Store {
       tiles,
       remoteUrls,
       spotify: { connected: !!spotify, user: spotify?.user ?? null },
-      scenes: this.data.scenes
+      scenes: this.data.scenes,
+      imageSearch: this.data.secrets.braveKey ? 'brave' : 'wikimedia'
     }
   }
 }

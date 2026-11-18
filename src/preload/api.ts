@@ -49,7 +49,12 @@ export interface DesktopApi {
   wledEffects(deviceId: string): Promise<{ effects?: string[]; error?: string }>
   searchImages(query: string): Promise<{ results?: ImageResult[]; thumbs?: Record<string, string>; error?: string }>
   useImage(tileId: string, result: ImageResult): Promise<string | null>
-  autoFillImages(boardId: string): Promise<{ found?: number; none?: number; error?: string }>
+  autoFillImages(boardId: string, replaceFound: boolean): Promise<{ found?: number; none?: number; error?: string }>
+  imageFromUrl(tileId: string, url: string): Promise<string | null>
+  imageFromBytes(tileId: string, bytes: Uint8Array, type: string): Promise<string | null>
+  pasteImage(tileId: string): Promise<string | null>
+  /** Save (or clear, with '') the Brave Search key. Resolves to an error message, or null. */
+  setImageSearchKey(key: string): Promise<string | null>
   onImagesProgress(cb: (p: { done: number; total: number; title: string } | null) => void): () => void
   spotifyConnect(): Promise<string | null>
   spotifyDisconnect(): Promise<void>

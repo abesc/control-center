@@ -219,6 +219,8 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
         <p className={hint}>Panels and text are worked out from the background, so light backgrounds work too. The tablet remote follows these colors.</p>
       </section>
 
+      <ImageSearchSection state={state} api={api} />
+
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
         <h3 className="text-sm font-semibold">What tiles show</h3>
         <div className="grid grid-cols-2 gap-2">
@@ -312,6 +314,52 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
         </>
       )}
     </>
+  )
+}
+
+function ImageSearchSection({ state, api }: { state: AppState; api: DesktopApi }) {
+  const [key, setKey] = useState('')
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const save = async (value: string): Promise<void> => {
+    setBusy(true)
+    const err = await api.setImageSearchKey(value)
+    setBusy(false)
+    setKey('')
+    setStatus(err ? { ok: false, text: err } : { ok: true, text: value ? 'Key saved and working.' : 'Key removed.' })
+  }
+
+  return (
+    <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+      <h3 className="text-sm font-semibold">Finding tile pictures</h3>
+      <p className="-mt-1 text-sm text-slate-300">
+        {state.imageSearch === 'brave'
+          ? 'Using Brave Search: looks up “meme + tile name”, photos only, SafeSearch strict.'
+          : 'Using Wikimedia Commons (free-licensed, quite literal, few memes). Add a Brave key for meme pictures.'}
+      </p>
+      <div className="flex gap-2">
+        <input
+          className={field}
+          type="password"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={state.imageSearch === 'brave' ? 'A key is saved. Paste a new one to replace it' : 'Brave Search API key'}
+          aria-label="Brave Search API key"
+        />
+        <button disabled={busy || !key.trim()} onClick={() => void save(key)} className={`${smallBtn} disabled:opacity-50`}>
+          {busy ? 'Checking…' : 'Save'}
+        </button>
+        {state.imageSearch === 'brave' && (
+          <button onClick={() => void save('')} className="rounded-md px-3 py-1.5 text-sm text-slate-400 hover:bg-slate-800">Remove</button>
+        )}
+      </div>
+      {status && <p className={`text-xs ${status.ok ? 'text-emerald-400' : 'text-red-400'}`}>{status.text}</p>}
+      <p className={hint}>
+        Get a free key at <span className="select-all font-mono text-slate-300">brave.com/search/api</span>: sign up, choose the free plan, and
+        create an API key. It stays on this computer and isn't sent to the tablet. You can always drag a picture from Chrome onto a tile in
+        Edit mode, or copy it and press ⌘V.
+      </p>
+    </section>
   )
 }
 

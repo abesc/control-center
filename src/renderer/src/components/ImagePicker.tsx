@@ -67,7 +67,7 @@ export function ImagePicker({ defaultQuery, search, onPick, onClose }: Props) {
           ))}
         </div>
       )}
-      <p className="mt-2 text-[10px] text-slate-500">Free-licensed images from Wikimedia Commons. The credit is saved with the tile.</p>
+      <p className="mt-2 text-[10px] text-slate-500">GIFs are left out. Where each picture came from is saved with the tile.</p>
     </div>
   )
 }

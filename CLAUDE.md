@@ -54,7 +54,11 @@ Electron + TypeScript + React 19 + Tailwind 4, built with electron-vite.
 - **Now playing** (`components/NowPlaying.tsx`, desktop and remote) shows sounds of 5 s or more, with seek, pause and stop; remote commands `seek`, `pauseResume` and `stopTile`. `Voice.seek()` keeps inside the trim, and cues that are jumped over don't fire.
 - **Theme:** `index.css` remaps Tailwind's slate (grays) and sky (accent) palettes onto `--bg`, `--fg` and `--accent` with `color-mix`. `lib/theme.ts` sets them from `settings.theme` in both the desktop and remote pages. Use slate and sky classes for themable colors.
 - **Tile display:** `settings.tileDisplay` holds the defaults; `tile.display` overrides them per tile. `BoardGrid` measures its width (ResizeObserver) so rows stay in proportion at any zoom. Desktop zoom is the board's `columns`; tablet zoom is a per-device minimum tile width in localStorage.
-- **Images found online:** `main/images.ts` searches Wikimedia Commons (no API key; Openverse blocks apps behind Cloudflare). Thumbnails are proxied as data URLs, and `politeFetch` backs off on HTTP 429. The bulk fill paces itself at ~1 request/s.
+- **Tile images** (`main/images.ts`):
+  - Search uses Brave image search ("meme + name", SafeSearch strict) when a key is saved in `secrets.braveKey`, else Wikimedia Commons. GIFs are always excluded from search. (Openverse blocks apps behind Cloudflare; Google's and Bing's image APIs are closed.)
+  - Drops, pastes and links go through `net.fetch` (Chromium's network stack) and are scaled to 800 px. `lib/imageDrop.ts` prefers the dragged `<img src>` over the link around it.
+  - `tile.imageAuto` marks automatic picks, so "redo earlier picks" never replaces images the user added.
+  - Electron 45's `clipboard` is the async, web-style API (`read()`, `readText()`).
 - **MIDI:** `lib/useMidi.ts` uses Web MIDI in the desktop renderer, with no native module. It handles learn, note and CC triggers (a CC acting as a button fires when it rises past 64), CC volumes, and note/CC feedback to outputs with the same name.
 - **Boards** can be `hidden`: they're left out of the sidebar and the remote, but their tiles still answer hotkeys and MIDI.
 - **Packaging:** electron-builder config is in `package.json`, and the icon is `build/icon.svg` → `build/icon.png`. macOS builds are ad-hoc signed (`identity: "-"`, hardened runtime off, no notarization yet); Windows is NSIS x64. `.github/workflows/release.yml` builds both when a `v*` tag is pushed and publishes a GitHub Release.

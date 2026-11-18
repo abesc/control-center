@@ -5,7 +5,7 @@ import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
 import type { AppSettings, AppState, BoardSettings, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
-import { queryFromTitle, saveImage, searchImages, thumbnails } from './images'
+import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { Library } from './library'
 import { RemoteServer } from './remote'
 import { Store, storeFile } from './store'
@@ -282,55 +282,89 @@ function registerIpc(): void {
     }
   })
 
-  // ---- images found online (Wikimedia Commons) ----
+  // ---- tile images: search (Brave or Wikimedia), drop, paste ----
+  const braveKey = (): string => store.imageSearchKey
+  const setImage = (tileId: string, saved: { name: string; credit: string }, auto = false): void =>
+    store.updateTile(tileId, { image: saved.name, imageCredit: saved.credit, imageAuto: auto })
+  const attempt = async (fn: () => Promise<void> | void): Promise<string | null> => {
+    try {
+      await fn()
+      return null
+    } catch (err) {
+      return errorText(err)
+    }
+  }
+
   ipcMain.handle('images:search', async (_e, query: string) => {
     try {
-      const results = await searchImages(query)
+      const results = await searchImages(query, braveKey())
       return { results, thumbs: await thumbnails(results) }
     } catch (err) {
       return { error: errorText(err) }
     }
   })
-  ipcMain.handle('images:use', async (_e, tileId: string, result: ImageResult) => {
-    try {
-      const { name, credit } = await saveImage(result, imagesDir)
-      store.updateTile(tileId, { image: name, imageCredit: credit })
-      return null
-    } catch (err) {
-      return errorText(err)
+  ipcMain.handle('images:use', (_e, tileId: string, result: ImageResult) =>
+    attempt(async () => setImage(tileId, await saveImage(result, imagesDir)))
+  )
+  ipcMain.handle('images:fromUrl', (_e, tileId: string, url: string) =>
+    attempt(async () => setImage(tileId, await saveFromUrl(url, imagesDir)))
+  )
+  ipcMain.handle('images:fromBytes', (_e, tileId: string, bytes: Uint8Array, type: string) =>
+    attempt(() => setImage(tileId, saveFromBytes(bytes, type, imagesDir)))
+  )
+  ipcMain.handle('images:paste', (_e, tileId: string) =>
+    attempt(async () => setImage(tileId, await saveFromClipboard(imagesDir)))
+  )
+  ipcMain.handle('images:setKey', async (_e, key: string) => {
+    const trimmed = key.trim()
+    if (trimmed) {
+      try {
+        await searchImages('meme', trimmed, 1) // check the key works before saving it
+      } catch (err) {
+        return errorText(err)
+      }
     }
+    store.setImageSearchKey(trimmed)
+    return null
   })
+
   let autoFillRunning = false
-  ipcMain.handle('images:autoFill', async (_e, boardId: string) => {
+  /**
+   * Find a picture for every tile on a board that lacks one. With replaceFound,
+   * pictures that an earlier automatic lookup chose are replaced too; images
+   * the user added themselves are never touched.
+   */
+  ipcMain.handle('images:autoFill', async (_e, boardId: string, replaceFound: boolean) => {
     if (autoFillRunning) return { error: 'Already finding images' }
     autoFillRunning = true
     const state = store.snapshot([])
     const board = state.boards.find((b) => b.id === boardId)
-    const todo = (board?.tileIds ?? []).map((id) => state.tiles[id]).filter((t) => t && !t.image)
+    const wasAuto = (t: Tile): boolean => !!t.imageAuto || !!t.imageCredit?.includes('commons.wikimedia.org')
+    const todo = (board?.tileIds ?? [])
+      .map((id) => state.tiles[id])
+      .filter((t) => t && (!t.image || (replaceFound && wasAuto(t))))
+    const key = braveKey()
+    const pauseMs = key ? 1100 : 1000 // Brave's free plan allows about one request a second
     let found = 0
     let none = 0
     try {
       for (const [i, tile] of todo.entries()) {
         win?.webContents.send('images:progress', { done: i, total: todo.length, title: tile.title })
-        // Try the cleaned title, then drop trailing words for a broader match.
-        const words = queryFromTitle(tile.title).split(' ').filter(Boolean)
-        let pick: ImageResult | undefined
-        for (let n = words.length; n > 0 && !pick && words.length - n < 2; n--) {
-          if (n < words.length) await new Promise((r) => setTimeout(r, 1000))
-          pick = (await searchImages(words.slice(0, n).join(' '), 3))[0]
+        const results = await searchImages(key ? memeQuery(tile.title) : queryFromTitle(tile.title), key, 5)
+        let saved: { name: string; credit: string } | null = null
+        for (const r of results) {
+          try {
+            saved = await saveImage(r, imagesDir)
+            break
+          } catch {
+            /* try the next result */
+          }
         }
-        if (!pick) {
-          none++
-          continue
-        }
-        try {
-          const { name, credit } = await saveImage(pick, imagesDir)
-          store.updateTile(tile.id, { image: name, imageCredit: credit })
+        if (saved) {
+          setImage(tile.id, saved, true)
           found++
-        } catch {
-          none++
-        }
-        await new Promise((r) => setTimeout(r, 1000)) // Wikimedia rate-limits fast clients
+        } else none++
+        await new Promise((r) => setTimeout(r, pauseMs))
       }
       return { found, none }
     } catch (err) {

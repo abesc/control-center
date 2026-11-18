@@ -257,6 +257,8 @@ export interface Tile {
   tileSize: TileSize
   /** Where a looked-up image came from (title, creator, license, link). */
   imageCredit?: string
+  /** Chosen by the automatic lookup (so a later lookup may replace it). */
+  imageAuto?: boolean
   /** USB MIDI pad, key or button that fires this tile. */
   midi?: MidiBinding
   /** What the tile shows; absent uses Settings → Appearance. */
@@ -377,6 +379,8 @@ export interface AppState {
   remoteUrls: string[]
   spotify: { connected: boolean; user: string | null }
   scenes: Scene[]
+  /** Which image search the app uses: Brave with a key, otherwise Wikimedia. */
+  imageSearch: 'brave' | 'wikimedia'
 }
 
 /** One frame of audio analysis, in the units WLED's sound sync expects. */
@@ -434,6 +438,8 @@ export interface ImageResult {
   id: string
   title: string
   imageUrl: string
+  /** Second place to download from if the original site refuses. */
+  fallbackUrl?: string
   thumbUrl: string
   pageUrl: string
   license: string

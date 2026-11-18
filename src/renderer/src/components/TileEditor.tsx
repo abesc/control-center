@@ -36,6 +36,11 @@ interface Props {
   displayDefaults: TileDisplay
   onSearchImages: (query: string) => Promise<{ results?: ImageResult[]; thumbs?: Record<string, string>; error?: string }>
   onUseImage: (result: ImageResult) => Promise<string | null>
+  imageSearch: 'brave' | 'wikimedia'
+  imageBusy: boolean
+  onImageUrl: (url: string) => void
+  onPasteImage: () => void
+  onDropImage: (dt: DataTransfer) => void
   midi: { devices: string[]; learning: MidiLearnTarget | null; learn: (t: MidiLearnTarget | null) => void }
   playback?: TilePlayback
   cuePlayback?: TilePlayback
@@ -68,6 +73,11 @@ export function TileEditor({
   displayDefaults,
   onSearchImages,
   onUseImage,
+  imageSearch,
+  imageBusy,
+  onImageUrl,
+  onPasteImage,
+  onDropImage,
   midi,
   playback,
   cuePlayback,
@@ -181,9 +191,34 @@ export function TileEditor({
             {tile.imageCredit && <p className="line-clamp-4 break-all text-[10px] leading-snug text-slate-500">{tile.imageCredit}</p>}
           </div>
         )}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'copy'
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            onDropImage(e.dataTransfer)
+          }}
+          className="mb-2 rounded-md border border-dashed border-slate-700 px-2 py-2 text-center text-[11px] text-slate-500"
+        >
+          {imageBusy ? 'Adding picture…' : 'Drop a picture here or on the tile, or copy one (Copy Image) and press ⌘V'}
+        </div>
+        <form
+          className="mb-2 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const input = (e.currentTarget.elements.namedItem('url') as HTMLInputElement)
+            if (input.value.trim()) onImageUrl(input.value.trim())
+            input.value = ''
+          }}
+        >
+          <input name="url" className={field} placeholder="…or paste an image link" aria-label="Image link" />
+          <button className="rounded-md bg-slate-800 px-3 text-sm hover:bg-slate-700">Use</button>
+        </form>
         {searching ? (
           <ImagePicker
-            defaultQuery={queryFromTitle(tile.title)}
+            defaultQuery={imageSearch === 'brave' ? `meme ${queryFromTitle(tile.title)}` : queryFromTitle(tile.title)}
             search={onSearchImages}
             onPick={onUseImage}
             onClose={() => setSearching(false)}
@@ -191,6 +226,7 @@ export function TileEditor({
         ) : (
           <div className="flex flex-wrap gap-2">
             <button onClick={() => setSearching(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Find online…</button>
+            <button onClick={onPasteImage} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Paste</button>
             <button onClick={onChooseImage} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">From file…</button>
             {tile.image && (
               <button onClick={() => onChange({ image: null, imageCredit: undefined })} className="rounded-md px-3 py-1.5 text-sm text-slate-400 hover:bg-slate-800">
