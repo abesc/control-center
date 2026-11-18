@@ -26,6 +26,8 @@ interface Props {
   midiBadge?: string
   /** MIDI mapping mode: this tile is waiting for a pad press. */
   armed?: boolean
+  /** Being dragged to a new place: shown faded where it will land. */
+  dimmed?: boolean
   dragProps?: React.HTMLAttributes<HTMLButtonElement> & { draggable?: boolean }
 }
 
@@ -56,7 +58,7 @@ export function TileButton(props: Props) {
   )
 }
 
-function ColorfulTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
+function ColorfulTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, dimmed, onPress, dragProps }: Props) {
   const playing = !!playback && !playback.paused
   const paused = !!playback?.paused
   const audio = tile.actions.find((a) => a.type === 'audio')
@@ -97,7 +99,8 @@ function ColorfulTile({ tile, display, highlight, cellPx, playback, cuePlaying, 
         // Playing: the highlight from Settings → Appearance (box-shadow, below). Paused: amber.
         paused ? 'ring-4 ring-amber-300/80' : '',
         selected ? 'outline-dashed outline-2 outline-offset-2 outline-sky-400' : 'outline-none',
-        editing ? 'cursor-grab' : 'cursor-pointer'
+        editing ? 'cursor-grab' : 'cursor-pointer',
+        dimmed ? 'opacity-40' : ''
       ].join(' ')}
       style={{ backgroundColor: tile.color, boxShadow: playing ? highlightShadow(highlight) : undefined, zIndex: playing ? 1 : undefined }}
       title={tile.path || tile.title}
@@ -199,7 +202,7 @@ function waveformPath(peaks: number[]): string {
  * every element sits in the same place. The sound's waveform is the texture, and
  * the played part lights up in the highlight color.
  */
-function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
+function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, dimmed, onPress, dragProps }: Props) {
   const playing = !!playback && !playback.paused
   const paused = !!playback?.paused
   const audio = tile.actions.find((a) => a.type === 'audio')
@@ -231,7 +234,8 @@ function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, s
         SPAN[tile.tileSize],
         paused ? 'ring-2 ring-amber-300/80' : '',
         selected ? 'outline-dashed outline-2 outline-offset-2 outline-sky-400' : 'outline-none',
-        editing ? 'cursor-grab' : 'cursor-pointer'
+        editing ? 'cursor-grab' : 'cursor-pointer',
+        dimmed ? 'opacity-40' : ''
       ].join(' ')}
       style={{ boxShadow: playing ? highlightShadow(highlight) : undefined, zIndex: playing ? 1 : undefined }}
       title={tile.path || tile.title}

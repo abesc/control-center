@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { type Board, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay, type TileSpacing, TILE_GAP_RATIO } from '@shared/types'
 import { TileButton } from './TileButton'
 import { looksLikeImageDrag } from '@/lib/imageDrop'
@@ -8,6 +8,19 @@ const MIN_GAP_PX = 4
 const MAX_GAP_PX = 32
 /** Row height as a share of column width. Minimal tiles are wider than tall, like a clip strip. */
 const ROW_RATIO = { colorful: 0.78, minimal: 0.62 }
+/** How long tiles take to slide into their new places while dragging. */
+const SLIDE_MS = 180
+
+/** Move one item to another's position (the usual list reorder). */
+function arrayMove(list: string[], fromId: string, toId: string): string[] {
+  const from = list.indexOf(fromId)
+  const to = list.indexOf(toId)
+  if (from < 0 || to < 0 || from === to) return list
+  const next = list.slice()
+  next.splice(from, 1)
+  next.splice(to, 0, fromId)
+  return next
+}
 
 interface Props {
   board: Board
@@ -36,6 +49,24 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const ids = board.tileIds.filter((id) => tiles[id])
+  const idsKey = ids.join('|')
+
+  // While dragging, tiles are shown in the order they'd have if dropped now.
+  // After a drop, that order is kept until the saved order comes back.
+  const [preview, setPreview] = useState<string[] | null>(null)
+  const [pending, setPending] = useState<string[] | null>(null)
+  useEffect(() => {
+    if (pending && pending.join('|') === idsKey) setPending(null)
+  }, [idsKey, pending])
+  useEffect(() => {
+    if (!pending) return
+    const t = setTimeout(() => setPending(null), 2000) // never get stuck if the save doesn't come back
+    return () => clearTimeout(t)
+  }, [pending])
+  const order = useMemo(() => {
+    const base = (preview ?? pending ?? ids).filter((id) => tiles[id])
+    return [...base, ...ids.filter((id) => !base.includes(id))] // tiles added meanwhile go at the end
+  }, [preview, pending, idsKey, tiles])
 
   // Measure the grid so rows keep their shape at every zoom level.
   useEffect(() => {
@@ -57,11 +88,44 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
   const cellPx = width ? (width - gapPx * (cols - 1)) / cols : 140
   const rowPx = Math.max(56, Math.round(cellPx * ROW_RATIO[tileStyle]))
 
-  const drop = (targetId: string): void => {
-    if (!dragId || dragId === targetId || !onReorder) return
-    const order = ids.filter((id) => id !== dragId)
-    order.splice(order.indexOf(targetId), 0, dragId)
-    onReorder(order)
+  // Slide tiles from where they were to where they are now (FLIP): measure
+  // layout positions, then animate each moved tile from its old spot.
+  const gridRef = useRef<HTMLDivElement>(null)
+  const positions = useRef(new Map<string, { x: number; y: number }>())
+  const lastOrderKey = useRef('')
+  const orderKey = order.join('|')
+  useLayoutEffect(() => {
+    const grid = gridRef.current
+    if (!grid) return
+    const els = [...grid.children] as HTMLElement[]
+    const next = new Map<string, { x: number; y: number }>()
+    els.forEach((el, i) => next.set(order[i], { x: el.offsetLeft, y: el.offsetTop }))
+    if (lastOrderKey.current && lastOrderKey.current !== orderKey) {
+      els.forEach((el, i) => {
+        const before = positions.current.get(order[i])
+        const now = next.get(order[i])!
+        if (!before) return
+        const dx = before.x - now.x
+        const dy = before.y - now.y
+        if (dx || dy) {
+          el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
+            duration: SLIDE_MS,
+            easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)'
+          })
+        }
+      })
+    }
+    positions.current = next
+    lastOrderKey.current = orderKey
+  }, [orderKey, cols, gapPx, rowPx])
+
+  const commit = (): void => {
+    if (dragId && preview && onReorder && preview.join('|') !== idsKey) {
+      onReorder(preview)
+      setPending(preview)
+    }
+    setPreview(null)
+    setDragId(null)
   }
 
   return (
@@ -70,10 +134,19 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
         <p className="p-8 text-center text-slate-400">This board has no sounds yet.</p>
       ) : (
         <div
-          className="grid grid-flow-row-dense"
+          ref={gridRef}
+          // relative: tile positions are measured from the grid, so a bar appearing above it doesn't count as movement
+          className="relative grid grid-flow-row-dense"
           style={{ gap: gapPx, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: `${rowPx}px` }}
+          // Dropping in a gap between tiles still counts.
+          onDragOver={(e) => dragId && e.preventDefault()}
+          onDrop={(e) => {
+            if (!dragId) return
+            e.preventDefault()
+            commit()
+          }}
         >
-          {ids.map((id) => (
+          {order.map((id) => (
             <TileButton
               key={id}
               tile={tiles[id]}
@@ -86,16 +159,32 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               playback={playback[id]}
               cuePlaying={!!cuePlayback?.[id]}
               selected={selectedId === id || imageOver === id}
+              dimmed={dragId === id}
               editing={editing}
               onPress={(e) => onPress(id, e)}
               dragProps={
                 editing && onReorder
                   ? {
                       draggable: true,
-                      onDragStart: () => setDragId(id),
-                      onDragEnd: () => setDragId(null),
+                      onDragStart: (e) => {
+                        e.dataTransfer.effectAllowed = 'move'
+                        setDragId(id)
+                        setPreview(ids)
+                      },
+                      // Ended without a drop (Esc, or let go outside the board): put everything back.
+                      onDragEnd: () => {
+                        setDragId(null)
+                        setPreview(null)
+                      },
                       onDragOver: (e) => {
                         e.preventDefault()
+                        // One of our tiles: push the others out of the way as it passes.
+                        if (dragId && dragId !== id && preview) {
+                          e.dataTransfer.dropEffect = 'move'
+                          const next = arrayMove(preview, dragId, id)
+                          if (next !== preview) setPreview(next)
+                          return
+                        }
                         // Not one of our tiles being moved: a picture from outside.
                         if (!dragId && onDropImage && looksLikeImageDrag(e.dataTransfer)) {
                           e.dataTransfer.dropEffect = 'copy'
@@ -106,7 +195,8 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
                       onDrop: (e) => {
                         e.preventDefault()
                         setImageOver(null)
-                        if (dragId) drop(id)
+                        e.stopPropagation()
+                        if (dragId) commit()
                         else onDropImage?.(id, e.dataTransfer)
                       }
                     }
