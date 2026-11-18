@@ -1,0 +1,63 @@
+import type {
+  AppSettings,
+  AppState,
+  BoardSettings,
+  DeviceAction,
+  ImageResult,
+  PlaybackState,
+  RemoteCommand,
+  Scene,
+  SoundFrame,
+  Tile
+} from '../shared/types'
+
+export interface SpotifyDeviceInfo {
+  id: string
+  name: string
+  type: string
+  is_active: boolean
+}
+
+/** The bridge the desktop window gets as `window.cc`. */
+export interface DesktopApi {
+  getState(): Promise<AppState>
+  onState(cb: (state: AppState) => void): () => void
+  onRemoteCommand(cb: (cmd: RemoteCommand) => void): () => void
+  /** Errors from device actions (lights, outlets, Spotify). */
+  onError(cb: (msg: string) => void): () => void
+  updateTile(id: string, patch: Partial<Tile>): Promise<void>
+  createTile(boardId: string): Promise<string>
+  deleteTile(id: string): Promise<void>
+  updateBoard(id: string, patch: Partial<BoardSettings>): Promise<void>
+  createBoard(name: string): Promise<string | null>
+  deleteBoard(id: string): Promise<void>
+  updateSettings(patch: Partial<AppSettings>): Promise<void>
+  chooseLibrary(): Promise<void>
+  reveal(tileId?: string): Promise<void>
+  chooseTileImage(tileId: string): Promise<void>
+  reportPlayback(state: PlaybackState): void
+  runActions(tileId: string): Promise<void>
+  /** Runs one action now. Resolves to an error message, or null on success. */
+  testAction(action: DeviceAction): Promise<string | null>
+  /** Run actions now (timed cues). Errors arrive through onError. */
+  runActionList(actions: DeviceAction[]): Promise<void>
+  sendSoundFrame(frame: SoundFrame): void
+  createScene(name: string): Promise<string>
+  updateScene(id: string, patch: Partial<Omit<Scene, 'id'>>): Promise<void>
+  deleteScene(id: string): Promise<void>
+  captureScene(): Promise<{ actions: Scene['actions']; errors: string[] }>
+  wledEffects(deviceId: string): Promise<{ effects?: string[]; error?: string }>
+  searchImages(query: string): Promise<{ results?: ImageResult[]; thumbs?: Record<string, string>; error?: string }>
+  useImage(tileId: string, result: ImageResult): Promise<string | null>
+  autoFillImages(boardId: string): Promise<{ found?: number; none?: number; error?: string }>
+  onImagesProgress(cb: (p: { done: number; total: number; title: string } | null) => void): () => void
+  spotifyConnect(): Promise<string | null>
+  spotifyDisconnect(): Promise<void>
+  spotifyDevices(): Promise<{ devices?: SpotifyDeviceInfo[]; error?: string }>
+}
+
+declare global {
+  interface Window {
+    cc?: DesktopApi
+  }
+}

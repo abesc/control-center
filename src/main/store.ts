@@ -1,0 +1,370 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join, posix } from 'node:path'
+import { boardOf } from '@shared/paths'
+import {
+  type AppSettings,
+  type AppState,
+  type Board,
+  type BoardSettings,
+  type IntegrationSettings,
+  type Scene,
+  type Tile,
+  DEFAULT_BOARD,
+  DEFAULT_SETTINGS,
+  TILE_COLORS
+} from '@shared/types'
+
+interface PersistedData {
+  /** 2: tiles may use secondClick 'default'. */
+  version: 2
+  settings: AppSettings
+  tiles: Record<string, Tile>
+  boards: Record<string, BoardSettings>
+  scenes: Scene[]
+  /** Never sent to the renderer or the remote. */
+  secrets: Secrets
+}
+
+export interface SpotifySecrets {
+  clientId: string
+  accessToken: string
+  refreshToken: string
+  expiresAt: number
+  user: string | null
+}
+
+interface Secrets {
+  spotify?: SpotifySecrets
+}
+
+function mergeIntegrations(base: IntegrationSettings, patch?: Partial<IntegrationSettings>): IntegrationSettings {
+  return {
+    ...base,
+    ...patch,
+    dmx: { ...base.dmx, ...patch?.dmx },
+    soundSync: { ...base.soundSync, ...patch?.soundSync },
+    spotify: { ...base.spotify, ...patch?.spotify }
+  }
+}
+
+export interface FileInfo {
+  path: string
+  fingerprint: string
+  size: number
+  mtimeMs: number
+}
+
+/** Files above this size default to fading out on a second click (music beds). */
+const LONG_FILE_BYTES = 5 * 1024 * 1024
+
+/**
+ * Owns everything Control Center remembers: settings, per-file tile settings and
+ * per-folder board settings. Audio files themselves are never modified.
+ */
+export class Store {
+  private data: PersistedData
+  private saveTimer: NodeJS.Timeout | null = null
+  private emitTimer: NodeJS.Timeout | null = null
+  private listeners = new Set<() => void>()
+
+  constructor(private readonly file: string) {
+    this.data = this.load()
+  }
+
+  private load(): PersistedData {
+    const empty: PersistedData = {
+      version: 2,
+      settings: structuredClone(DEFAULT_SETTINGS),
+      tiles: {},
+      boards: {},
+      scenes: [],
+      secrets: {}
+    }
+    if (!existsSync(this.file)) return empty
+    try {
+      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<PersistedData> & { version?: number }
+      if ((raw.version ?? 1) < 2) migrateV1(raw.tiles ?? {})
+      return {
+        version: 2,
+        settings: {
+          ...empty.settings,
+          ...raw.settings,
+          remote: { ...empty.settings.remote, ...raw.settings?.remote },
+          integrations: mergeIntegrations(empty.settings.integrations, raw.settings?.integrations)
+        },
+        tiles: raw.tiles ?? {},
+        boards: raw.boards ?? {},
+        scenes: raw.scenes ?? [],
+        secrets: raw.secrets ?? {}
+      }
+    } catch (err) {
+      // Keep the unreadable file for recovery instead of overwriting it.
+      console.error('Could not read settings, starting fresh:', err)
+      renameSync(this.file, `${this.file}.corrupt-${Date.now()}`)
+      return empty
+    }
+  }
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private changed(): void {
+    if (!this.saveTimer) this.saveTimer = setTimeout(() => this.flush(), 500)
+    if (!this.emitTimer) {
+      this.emitTimer = setTimeout(() => {
+        this.emitTimer = null
+        for (const l of this.listeners) l()
+      }, 30)
+    }
+  }
+
+  /** Write to disk now. Atomic: write a temp file, then rename over the old one. */
+  flush(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer)
+    this.saveTimer = null
+    mkdirSync(dirname(this.file), { recursive: true })
+    const tmp = `${this.file}.tmp`
+    writeFileSync(tmp, JSON.stringify(this.data, null, 2))
+    renameSync(tmp, this.file)
+  }
+
+  get settings(): AppSettings {
+    return this.data.settings
+  }
+
+  updateSettings(patch: Partial<AppSettings>): void {
+    this.data.settings = {
+      ...this.data.settings,
+      ...patch,
+      remote: { ...this.data.settings.remote, ...patch.remote },
+      integrations: mergeIntegrations(this.data.settings.integrations, patch.integrations)
+    }
+    this.changed()
+  }
+
+  get scenes(): Scene[] {
+    return this.data.scenes
+  }
+
+  createScene(name: string): string {
+    const id = randomUUID()
+    const color = TILE_COLORS[(this.data.scenes.length + 7) % TILE_COLORS.length]
+    this.data.scenes.push({ id, name, color, actions: [] })
+    this.changed()
+    return id
+  }
+
+  updateScene(id: string, patch: Partial<Omit<Scene, 'id'>>): void {
+    this.data.scenes = this.data.scenes.map((sc) => (sc.id === id ? { ...sc, ...patch } : sc))
+    this.changed()
+  }
+
+  deleteScene(id: string): void {
+    this.data.scenes = this.data.scenes.filter((sc) => sc.id !== id)
+    this.changed()
+  }
+
+  get spotifySecrets(): SpotifySecrets | undefined {
+    return this.data.secrets.spotify
+  }
+
+  setSpotifySecrets(secrets: SpotifySecrets | undefined): void {
+    this.data.secrets.spotify = secrets
+    this.changed()
+  }
+
+  /** Remove a board's settings and custom tiles. Its folder on disk is left alone. */
+  deleteBoard(id: string): void {
+    for (const t of Object.values(this.data.tiles)) if (t.boardId === id) delete this.data.tiles[t.id]
+    delete this.data.boards[id]
+    this.changed()
+  }
+
+  /** A tile with no sound file, for device actions such as "Blackout". */
+  createCustomTile(boardId: string): string {
+    const id = randomUUID()
+    const count = Object.keys(this.data.tiles).length
+    this.data.tiles[id] = {
+      id,
+      path: '',
+      boardId,
+      fingerprint: '',
+      size: 0,
+      mtimeMs: 0,
+      missing: false,
+      title: 'New tile',
+      emoji: '',
+      image: null,
+      color: TILE_COLORS[count % TILE_COLORS.length],
+      tileSize: '1x1',
+      hotkey: null,
+      actions: []
+    }
+    this.changed()
+    return id
+  }
+
+  /** Only custom tiles can be deleted; file tiles go away with their file. */
+  deleteCustomTile(id: string): void {
+    if (this.data.tiles[id]?.boardId === undefined) return
+    delete this.data.tiles[id]
+    this.changed()
+  }
+
+  getTile(id: string): Tile | undefined {
+    return this.data.tiles[id]
+  }
+
+  updateTile(id: string, patch: Partial<Omit<Tile, 'id' | 'path' | 'fingerprint'>>): void {
+    const tile = this.data.tiles[id]
+    if (!tile) return
+    this.data.tiles[id] = { ...tile, ...patch }
+    this.changed()
+  }
+
+  updateBoard(id: string, patch: Partial<BoardSettings>): void {
+    this.data.boards[id] = { ...DEFAULT_BOARD, ...this.data.boards[id], ...patch }
+    this.changed()
+  }
+
+  // ---- library reconciliation -------------------------------------------
+
+  /**
+   * A file appeared or changed. Match it to existing settings by path, then
+   * by fingerprint against tiles whose file is gone (a rename or move), and
+   * otherwise create a tile with defaults.
+   */
+  fileSeen(file: FileInfo, fileExists: (relPath: string) => boolean): void {
+    const tiles = Object.values(this.data.tiles).filter((t) => t.boardId === undefined)
+    let tile = tiles.find((t) => t.path === file.path)
+    if (!tile) {
+      // On a rename, the watcher may report the new path before the old one
+      // disappears, so also accept a tile whose old path no longer exists.
+      tile = tiles.find((t) => t.fingerprint === file.fingerprint && (t.missing || !fileExists(t.path)))
+    }
+    if (tile) {
+      Object.assign(tile, { ...file, missing: false })
+    } else {
+      const id = randomUUID()
+      this.data.tiles[id] = defaultTile(id, file, tiles.length)
+    }
+    this.changed()
+  }
+
+  fileGone(relPath: string): void {
+    const tile = Object.values(this.data.tiles).find((t) => t.boardId === undefined && t.path === relPath && !t.missing)
+    if (!tile) return
+    tile.missing = true
+    this.changed()
+  }
+
+  /** After a full scan, mark tiles whose files were not found as missing. */
+  scanComplete(seenPaths: Set<string>): void {
+    for (const tile of Object.values(this.data.tiles)) {
+      if (tile.boardId === undefined && !tile.missing && !seenPaths.has(tile.path)) tile.missing = true
+    }
+    this.changed()
+  }
+
+  markAllMissing(): void {
+    for (const tile of Object.values(this.data.tiles)) if (tile.boardId === undefined) tile.missing = true
+    this.changed()
+  }
+
+  // ---- views ---------------------------------------------------------------
+
+  snapshot(remoteUrls: string[]): AppState {
+    const present = Object.values(this.data.tiles).filter((t) => !t.missing)
+    const byFolder = new Map<string, Tile[]>()
+    for (const tile of present) {
+      const folder = boardOf(tile)
+      if (!byFolder.has(folder)) byFolder.set(folder, [])
+      byFolder.get(folder)!.push(tile)
+    }
+
+    for (const [id, b] of Object.entries(this.data.boards)) {
+      if (b.created && !byFolder.has(id)) byFolder.set(id, [])
+    }
+
+    const boards: Board[] = [...byFolder.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, folderTiles]) => {
+        const settings = { ...DEFAULT_BOARD, ...this.data.boards[id] }
+        const rank = new Map(settings.order.map((tileId, i) => [tileId, i]))
+        const tileIds = folderTiles
+          .sort((a, b) => {
+            const ra = rank.get(a.id) ?? Infinity
+            const rb = rank.get(b.id) ?? Infinity
+            return ra !== rb ? ra - rb : a.title.localeCompare(b.title)
+          })
+          .map((t) => t.id)
+        return {
+          ...settings,
+          id,
+          label: settings.name || (id ? posix.basename(id) : 'Library'),
+          group: id.includes('/') ? posix.dirname(id) : '',
+          tileIds
+        }
+      })
+
+    const tiles: Record<string, Tile> = {}
+    for (const t of present) tiles[t.id] = t
+    const spotify = this.data.secrets.spotify
+    return {
+      settings: this.data.settings,
+      boards,
+      tiles,
+      remoteUrls,
+      spotify: { connected: !!spotify, user: spotify?.user ?? null },
+      scenes: this.data.scenes
+    }
+  }
+}
+
+function defaultTile(id: string, file: FileInfo, index: number): Tile {
+  const base = posix.basename(file.path).replace(/\.[^.]+$/, '')
+  return {
+    id,
+    ...file,
+    missing: false,
+    title: base.replace(/[_]+/g, ' ').trim(),
+    emoji: '',
+    image: null,
+    color: TILE_COLORS[index % TILE_COLORS.length],
+    tileSize: '1x1',
+    hotkey: null,
+    actions: [
+      {
+        type: 'audio',
+        secondClick: 'default',
+        volume: 1,
+        loop: false,
+        fadeInMs: 0,
+        fadeOutMs: 2000
+      }
+    ]
+  }
+}
+
+/**
+ * Version 1 gave every tile an explicit second-click picked by file size. Those
+ * automatic values become 'default', so the new Settings → Clicks defaults
+ * apply to them. A value that differs from the automatic one was the user's
+ * choice and is kept.
+ */
+function migrateV1(tiles: Record<string, Tile>): void {
+  for (const tile of Object.values(tiles)) {
+    for (const a of tile.actions) {
+      if (a.type !== 'audio') continue
+      const auto = tile.size > LONG_FILE_BYTES ? 'fadeOut' : 'restart'
+      if (a.secondClick === auto) a.secondClick = 'default'
+    }
+  }
+}
+
+export function storeFile(userData: string): string {
+  return join(userData, 'control-center.json')
+}

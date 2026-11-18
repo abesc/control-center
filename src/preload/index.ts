@@ -1,0 +1,44 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { DesktopApi } from './api'
+
+function listen<T>(channel: string, cb: (value: T) => void): () => void {
+  const handler = (_e: unknown, value: T): void => cb(value)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
+
+const api: DesktopApi = {
+  getState: () => ipcRenderer.invoke('state:get'),
+  onState: (cb) => listen('state', cb),
+  onRemoteCommand: (cb) => listen('remote:command', cb),
+  onError: (cb) => listen('error', cb),
+  updateTile: (id, patch) => ipcRenderer.invoke('tile:update', id, patch),
+  createTile: (boardId) => ipcRenderer.invoke('tile:create', boardId),
+  deleteTile: (id) => ipcRenderer.invoke('tile:delete', id),
+  updateBoard: (id, patch) => ipcRenderer.invoke('board:update', id, patch),
+  createBoard: (name) => ipcRenderer.invoke('board:create', name),
+  deleteBoard: (id) => ipcRenderer.invoke('board:delete', id),
+  updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+  chooseLibrary: () => ipcRenderer.invoke('library:choose'),
+  reveal: (tileId) => ipcRenderer.invoke('library:reveal', tileId),
+  chooseTileImage: (tileId) => ipcRenderer.invoke('tile:chooseImage', tileId),
+  reportPlayback: (state) => ipcRenderer.send('playback:report', state),
+  runActions: (tileId) => ipcRenderer.invoke('tile:runActions', tileId),
+  testAction: (action) => ipcRenderer.invoke('action:test', action),
+  runActionList: (actions) => ipcRenderer.invoke('actions:run', actions),
+  sendSoundFrame: (frame) => ipcRenderer.send('soundsync:frame', frame),
+  createScene: (name) => ipcRenderer.invoke('scene:create', name),
+  updateScene: (id, patch) => ipcRenderer.invoke('scene:update', id, patch),
+  deleteScene: (id) => ipcRenderer.invoke('scene:delete', id),
+  captureScene: () => ipcRenderer.invoke('scene:capture'),
+  wledEffects: (deviceId) => ipcRenderer.invoke('wled:effects', deviceId),
+  searchImages: (query) => ipcRenderer.invoke('images:search', query),
+  useImage: (tileId, result) => ipcRenderer.invoke('images:use', tileId, result),
+  autoFillImages: (boardId) => ipcRenderer.invoke('images:autoFill', boardId),
+  onImagesProgress: (cb) => listen('images:progress', cb),
+  spotifyConnect: () => ipcRenderer.invoke('spotify:connect'),
+  spotifyDisconnect: () => ipcRenderer.invoke('spotify:disconnect'),
+  spotifyDevices: () => ipcRenderer.invoke('spotify:devices')
+}
+
+contextBridge.exposeInMainWorld('cc', api)

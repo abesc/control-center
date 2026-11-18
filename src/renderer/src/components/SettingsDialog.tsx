@@ -1,0 +1,676 @@
+import { useEffect, useState } from 'react'
+import {
+  type AppState,
+  type ClickMode,
+  type ClickSettings,
+  type SecondClick,
+  CLICK_MODE_LABELS,
+  LONG_SOUND_SEC,
+  SECOND_CLICK_LABELS,
+  THEME_PRESETS,
+  type TileDisplay,
+  type IntegrationSettings,
+  type OutletDevice,
+  type OutletKind,
+  type WledDevice,
+  OUTLET_KIND_LABELS,
+  SPOTIFY_REDIRECT_URI
+} from '@shared/types'
+import type { DesktopApi, SpotifyDeviceInfo } from '../../../preload/api'
+import { field, label } from './ActionEditor'
+import { NumberInput, TextInput } from './Field'
+import { MODIFIER_LABELS } from '@/lib/clicks'
+import { describeMidi, type MidiLearnTarget } from '@/lib/useMidi'
+
+type MidiApi = { devices: string[]; error: string | null; learning: MidiLearnTarget | null; learn: (t: MidiLearnTarget | null) => void }
+
+interface Props {
+  state: AppState
+  api: DesktopApi
+  midi: MidiApi
+  onClose: () => void
+}
+
+const TABS = ['General', 'Appearance', 'Clicks', 'MIDI', 'Remote', 'Lighting', 'Outlets', 'Spotify'] as const
+type Tab = (typeof TABS)[number]
+
+const hint = 'mt-1 text-xs text-slate-500'
+const smallBtn = 'rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700'
+
+export function SettingsDialog({ state, api, midi, onClose }: Props) {
+  const [tab, setTab] = useState<Tab>('General')
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onClose])
+
+  const integrations = state.settings.integrations
+  const setIntegrations = (patch: Partial<IntegrationSettings>): void =>
+    void api.updateSettings({ integrations: { ...integrations, ...patch } })
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onPointerDown={onClose}>
+      <div
+        role="dialog"
+        aria-label="Settings"
+        className="flex h-[min(720px,100%)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-950"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-6 pt-4">
+          <div className="flex gap-1" role="tablist">
+            {TABS.map((t) => (
+              <button
+                key={t}
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className={`border-b-2 px-3 pb-3 text-sm ${tab === t ? 'border-sky-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <button onClick={onClose} className="mb-3 rounded px-2 text-slate-400 hover:bg-slate-800" aria-label="Close">✕</button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6">
+          {tab === 'General' && <GeneralTab state={state} api={api} />}
+          {tab === 'Appearance' && <AppearanceTab state={state} api={api} />}
+          {tab === 'Clicks' && <ClicksTab state={state} api={api} />}
+          {tab === 'MIDI' && <MidiTab state={state} api={api} midi={midi} />}
+          {tab === 'Remote' && <RemoteTab state={state} api={api} />}
+          {tab === 'Lighting' && <LightingTab integrations={integrations} set={setIntegrations} api={api} />}
+          {tab === 'Outlets' && <OutletsTab integrations={integrations} set={setIntegrations} api={api} />}
+          {tab === 'Spotify' && <SpotifyTab state={state} set={setIntegrations} api={api} />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---- General -----------------------------------------------------------------
+
+function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
+  const { settings } = state
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+
+  useEffect(() => {
+    const load = (): void =>
+      void navigator.mediaDevices.enumerateDevices().then((d) => setDevices(d.filter((x) => x.kind === 'audiooutput')))
+    load()
+    navigator.mediaDevices.addEventListener('devicechange', load)
+    return () => navigator.mediaDevices.removeEventListener('devicechange', load)
+  }, [])
+
+  const deviceSelect = (value: string, onChange: (id: string) => void) => (
+    <select className={field} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">System default</option>
+      {devices
+        .filter((d) => d.deviceId !== 'default' && d.deviceId !== '')
+        .map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || d.deviceId.slice(0, 12)}</option>)}
+    </select>
+  )
+
+  return (
+    <>
+      <section>
+        <span className={label}>Sound library folder</span>
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate rounded bg-slate-900 px-2 py-1.5 text-xs text-slate-300">
+            {settings.libraryPath ?? 'Not chosen'}
+          </code>
+          <button onClick={() => void api.chooseLibrary()} className={smallBtn}>Choose…</button>
+        </div>
+        <p className={hint}>Each subfolder becomes a board. Files dropped in appear automatically.</p>
+      </section>
+      <section>
+        <span className={label}>Main output (the room)</span>
+        {deviceSelect(settings.mainDeviceId, (id) => void api.updateSettings({ mainDeviceId: id }))}
+      </section>
+      <section>
+        <span className={label}>Cue output (headphones)</span>
+        {deviceSelect(settings.cueDeviceId, (id) => void api.updateSettings({ cueDeviceId: id }))}
+        <p className={hint}>Previews play here without reaching the room: right-click a tile (set in the Clicks tab).</p>
+      </section>
+      <section>
+        <span className={label}>Auto-level</span>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={settings.normalize.enabled}
+            onChange={(e) => void api.updateSettings({ normalize: { ...settings.normalize, enabled: e.target.checked } })}
+            className="accent-sky-400"
+          />
+          Play every sound at the same average loudness
+        </label>
+        <div className="mt-2 flex items-center gap-3">
+          <input
+            type="range"
+            min={-30}
+            max={-8}
+            step={1}
+            value={settings.normalize.targetLufs}
+            disabled={!settings.normalize.enabled}
+            onChange={(e) => void api.updateSettings({ normalize: { ...settings.normalize, targetLufs: Number(e.target.value) } })}
+            className="w-48 accent-sky-400"
+            aria-label="Target loudness"
+          />
+          <span className="text-sm tabular-nums text-slate-300">{settings.normalize.targetLufs} LUFS</span>
+        </div>
+        <p className={hint}>
+          Each file is measured once (EBU R128) and its gain set to reach the target. -16 suits most rooms; lower is quieter with more
+          headroom. Boosts stop at +12 dB, or sooner if the loudest moment would clip. Turn it off per tile in the tile editor.
+        </p>
+      </section>
+      <section>
+        <span className={label}>Stop-all fade (ms)</span>
+        <NumberInput min={0} step={50} className={field} value={settings.stopAllFadeMs} onCommit={(v) => void api.updateSettings({ stopAllFadeMs: v })} />
+        <p className={hint}>Esc fades out all sounds. Shift+Esc cuts immediately. Lights are left as they are.</p>
+      </section>
+    </>
+  )
+}
+
+// ---- Appearance ----------------------------------------------------------------
+
+function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
+  const { theme, tileDisplay } = state.settings
+  const setTheme = (patch: Partial<typeof theme>): void => void api.updateSettings({ theme: { ...theme, ...patch } })
+  const setDisplay = (patch: Partial<TileDisplay>): void => void api.updateSettings({ tileDisplay: { ...tileDisplay, ...patch } })
+
+  return (
+    <>
+      <section className="flex flex-col gap-3">
+        <h3 className="text-sm font-semibold">Colors</h3>
+        <div className="flex flex-wrap gap-2">
+          {THEME_PRESETS.map((p) => {
+            const active = p.theme.background === theme.background && p.theme.accent === theme.accent
+            return (
+              <button
+                key={p.name}
+                onClick={() => setTheme(p.theme)}
+                className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm ${active ? 'border-sky-400' : 'border-slate-700 hover:border-slate-500'}`}
+              >
+                <span className="flex h-5 w-8 overflow-hidden rounded border border-slate-600">
+                  <span className="flex-1" style={{ backgroundColor: p.theme.background }} />
+                  <span className="w-2.5" style={{ backgroundColor: p.theme.accent }} />
+                </span>
+                {p.name}
+              </button>
+            )
+          })}
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <label className="flex items-center gap-3">
+            <input type="color" value={theme.background} onChange={(e) => setTheme({ background: e.target.value })} className="h-9 w-12 cursor-pointer rounded bg-transparent" />
+            <span className="text-sm">Background</span>
+          </label>
+          <label className="flex items-center gap-3">
+            <input type="color" value={theme.accent} onChange={(e) => setTheme({ accent: e.target.value })} className="h-9 w-12 cursor-pointer rounded bg-transparent" />
+            <span className="text-sm">Accent</span>
+          </label>
+        </div>
+        <p className={hint}>Panels and text are worked out from the background, so light backgrounds work too. The tablet remote follows these colors.</p>
+      </section>
+
+      <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+        <h3 className="text-sm font-semibold">What tiles show</h3>
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              ['image', 'Picture'],
+              ['emoji', 'Emoji'],
+              ['title', 'Name'],
+              ['fileName', 'File name']
+            ] as const
+          ).map(([key, text]) => (
+            <label key={key} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={tileDisplay[key]} onChange={(e) => setDisplay({ [key]: e.target.checked })} className="accent-sky-400" />
+              {text}
+            </label>
+          ))}
+        </div>
+        <p className={hint}>
+          The default for every tile. Any tile can show a different mix in its editor (Show on tile). Tile size: − / + in the top bar,
+          ⌘+ / ⌘−, or pinch on the trackpad.
+        </p>
+      </section>
+    </>
+  )
+}
+
+// ---- MIDI --------------------------------------------------------------------
+
+function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi: MidiApi }) {
+  const m = state.settings.midi
+  const set = (patch: Partial<typeof m>): void => void api.updateSettings({ midi: { ...m, ...patch } })
+  const learnRow = (target: 'stopAll' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
+    const isLearning = midi.learning?.kind === target
+    const b = m[target]
+    return (
+      <div className="grid grid-cols-[9rem_1fr_auto] items-center gap-2">
+        <span className="text-sm">{text}</span>
+        <button
+          onClick={() => midi.learn(isLearning ? null : { kind: target })}
+          disabled={!midi.devices.length}
+          className={`${field} text-left disabled:opacity-50 ${isLearning ? 'border-sky-400 text-sky-300' : ''}`}
+        >
+          {isLearning ? `Move or press the ${needs}…` : b ? describeMidi(b) : 'None, click to learn'}
+        </button>
+        {b && !isLearning ? (
+          <button onClick={() => set({ [target]: null })} className="px-1 text-slate-500 hover:text-slate-200" aria-label={`Clear ${text}`}>✕</button>
+        ) : (
+          <span />
+        )}
+      </div>
+    )
+  }
+  const tilesMapped = Object.values(state.tiles).filter((t) => t.midi).length
+
+  return (
+    <>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={m.enabled} onChange={(e) => set({ enabled: e.target.checked })} className="accent-sky-400" />
+        Use USB MIDI controllers
+      </label>
+      {m.enabled && (
+        <>
+          <section>
+            <span className={label}>Connected</span>
+            {midi.error ? (
+              <p className="text-sm text-red-400">{midi.error}</p>
+            ) : midi.devices.length ? (
+              <ul className="text-sm text-slate-200">{midi.devices.map((d) => <li key={d}>🎹 {d}</li>)}</ul>
+            ) : (
+              <p className="text-sm text-slate-400">No MIDI devices found. Plug one in; it shows up here right away.</p>
+            )}
+          </section>
+          <section className="flex flex-col gap-2 border-t border-slate-800 pt-5">
+            <h3 className="text-sm font-semibold">Controls</h3>
+            {learnRow('stopAll', 'Stop all', 'pad or button')}
+            {learnRow('masterVolume', 'Master volume', 'fader or knob')}
+            {learnRow('cueVolume', 'Cue volume', 'fader or knob')}
+            <p className={hint}>
+              To fire a tile from a pad, open the tile in Edit mode and use MIDI → learn. {tilesMapped} tile{tilesMapped === 1 ? '' : 's'}{' '}
+              mapped so far.
+            </p>
+          </section>
+          <label className="flex items-center gap-2 border-t border-slate-800 pt-5 text-sm">
+            <input type="checkbox" checked={m.feedback} onChange={(e) => set({ feedback: e.target.checked })} className="accent-sky-400" />
+            Light up pads while their sound plays
+          </label>
+          <p className={`${hint} -mt-3`}>
+            Sends the note back to the controller: full while playing, dim while paused. Works with most pad controllers (Launchpad, APC,
+            MPD…). Colors depend on the controller.
+          </p>
+        </>
+      )}
+    </>
+  )
+}
+
+// ---- Clicks ------------------------------------------------------------------
+
+function ClicksTab({ state, api }: { state: AppState; api: DesktopApi }) {
+  const clicks = state.settings.clicks
+  const set = (patch: Partial<ClickSettings>): void => void api.updateSettings({ clicks: { ...clicks, ...patch } })
+  const setMod = (key: keyof ClickSettings['modifiers'], mode: ClickMode): void =>
+    set({ modifiers: { ...clicks.modifiers, [key]: mode } })
+  const secondClickSelect = (value: SecondClick, onChange: (v: SecondClick) => void) => (
+    <select className={field} value={value} onChange={(e) => onChange(e.target.value as SecondClick)}>
+      {Object.entries(SECOND_CLICK_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+    </select>
+  )
+
+  return (
+    <>
+      <section className="flex flex-col gap-3">
+        <h3 className="text-sm font-semibold">Clicking a sound that's already playing</h3>
+        <p className="-mt-2 text-xs text-slate-500">
+          The first click always plays. These defaults apply to every tile set to “Default”; a tile can override them in its editor.
+        </p>
+        <div className="grid grid-cols-2 gap-4">
+          <label>
+            <span className={label}>Short sounds</span>
+            {secondClickSelect(clicks.shortSecondClick, (v) => set({ shortSecondClick: v }))}
+          </label>
+          <label>
+            <span className={label}>Long sounds ({LONG_SOUND_SEC} s or more)</span>
+            {secondClickSelect(clicks.longSecondClick, (v) => set({ longSecondClick: v }))}
+          </label>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+        <h3 className="text-sm font-semibold">Clicking with a modifier</h3>
+        {(Object.keys(MODIFIER_LABELS) as (keyof ClickSettings['modifiers'])[]).map((key) => (
+          <label key={key} className="grid grid-cols-[14rem_1fr] items-center gap-3">
+            <span className="text-sm text-slate-200">{MODIFIER_LABELS[key]}</span>
+            <select className={field} value={clicks.modifiers[key]} onChange={(e) => setMod(key, e.target.value as ClickMode)}>
+              {Object.entries(CLICK_MODE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
+        ))}
+        <p className={hint}>
+          Stop and Fade out only affect a sound that's playing. Stop, Fade out, Preview and Edit don't fire a tile's lights, outlets or
+          Spotify. Hotkeys, the tablet and Companion always act as a normal click.
+        </p>
+      </section>
+    </>
+  )
+}
+
+// ---- Remote ------------------------------------------------------------------
+
+function RemoteTab({ state, api }: { state: AppState; api: DesktopApi }) {
+  const { remote } = state.settings
+  const [port, setPort] = useState(String(remote.port))
+  const [password, setPassword] = useState(remote.password)
+
+  const savePort = (): void => {
+    const n = Number(port)
+    if (Number.isInteger(n) && n >= 1024 && n <= 65535 && n !== remote.port) void api.updateSettings({ remote: { ...remote, port: n } })
+    else setPort(String(remote.port))
+  }
+  const savePassword = (): void => {
+    if (password !== remote.password) void api.updateSettings({ remote: { ...remote, password } })
+  }
+  const keyParam = remote.password ? `?key=${encodeURIComponent(remote.password)}` : ''
+
+  return (
+    <>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={remote.enabled}
+          onChange={(e) => void api.updateSettings({ remote: { ...remote, enabled: e.target.checked } })}
+          className="accent-sky-400"
+        />
+        Allow control from tablets and Companion on this network
+      </label>
+      <div className="grid grid-cols-2 gap-4">
+        <section>
+          <span className={label}>Password</span>
+          <input
+            className={field}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onBlur={savePassword}
+            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          />
+          <p className={hint}>Leave blank for no password. Changing it signs out connected tablets.</p>
+        </section>
+        <section>
+          <span className={label}>Port</span>
+          <input className={field} value={port} onChange={(e) => setPort(e.target.value)} onBlur={savePort} />
+        </section>
+      </div>
+      {remote.enabled && state.remoteUrls.length > 0 && (
+        <div className="rounded-md bg-slate-900 p-3 text-sm">
+          <p className="text-slate-400">Open on the tablet, then enter the password:</p>
+          {state.remoteUrls.map((u) => <p key={u} className="select-all font-mono text-sky-300">{u}</p>)}
+          <p className="mt-3 text-slate-400">Companion (Generic HTTP, GET):</p>
+          <p className="select-all break-all font-mono text-xs text-sky-300">{state.remoteUrls[0]}/api/trigger/&lt;tile id&gt;{keyParam}</p>
+          <p className="select-all break-all font-mono text-xs text-sky-300">{state.remoteUrls[0]}/api/stop-all{keyParam}</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Tile ids: <span className="select-all font-mono">{state.remoteUrls[0]}/api/state{keyParam}</span>
+          </p>
+        </div>
+      )}
+    </>
+  )
+}
+
+// ---- Device lists ----------------------------------------------------------
+
+interface TabProps {
+  integrations: IntegrationSettings
+  set: (patch: Partial<IntegrationSettings>) => void
+  api: DesktopApi
+}
+
+function TestButton({ run }: { run: () => Promise<string | null> }) {
+  const [result, setResult] = useState<string | null>(null)
+  return (
+    <span className="flex items-center gap-2">
+      <button
+        onClick={async () => {
+          setResult('…')
+          setResult((await run()) ?? 'OK')
+        }}
+        className="rounded px-2 py-1 text-xs text-sky-300 hover:bg-slate-800"
+      >
+        Test
+      </button>
+      {result && <span className={`text-xs ${result === 'OK' ? 'text-emerald-400' : result === '…' ? 'text-slate-400' : 'text-red-400'}`}>{result}</span>}
+    </span>
+  )
+}
+
+function LightingTab({ integrations, set, api }: TabProps) {
+  const { dmx, wled, soundSync } = integrations
+  const setSync = (patch: Partial<IntegrationSettings['soundSync']>): void => set({ soundSync: { ...soundSync, ...patch } })
+  const setDmx = (patch: Partial<IntegrationSettings['dmx']>): void => set({ dmx: { ...dmx, ...patch } })
+  const setWled = (list: WledDevice[]): void => set({ wled: list })
+  const update = (id: string, patch: Partial<WledDevice>): void => setWled(wled.map((d) => (d.id === id ? { ...d, ...patch } : d)))
+
+  return (
+    <>
+      <section className="flex flex-col gap-3">
+        <h3 className="text-sm font-semibold">💡 DMX</h3>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={dmx.enabled} onChange={(e) => setDmx({ enabled: e.target.checked })} className="accent-sky-400" />
+          Send DMX over the network
+        </label>
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <span className={label}>Protocol</span>
+            <select className={field} value={dmx.protocol} onChange={(e) => setDmx({ protocol: e.target.value as 'artnet' | 'sacn' })}>
+              <option value="artnet">Art-Net</option>
+              <option value="sacn">sACN (E1.31)</option>
+            </select>
+          </div>
+          <div>
+            <span className={label}>Universe</span>
+            <NumberInput className={field} min={dmx.protocol === 'sacn' ? 1 : 0} max={dmx.protocol === 'sacn' ? 63999 : 32767} value={dmx.universe} onCommit={(universe) => setDmx({ universe })} />
+          </div>
+          <div>
+            <span className={label}>Target IP</span>
+            <TextInput className={field} value={dmx.host} placeholder={dmx.protocol === 'artnet' ? 'broadcast' : 'multicast'} onCommit={(host) => setDmx({ host: host.trim() })} />
+          </div>
+        </div>
+        <p className={hint}>
+          Works with Art-Net or sACN nodes, and with USB interfaces that come with a network bridge (e.g. QLC+). Leave the IP blank to
+          broadcast (Art-Net) or multicast (sACN), or enter the node's IP. Art-Net universe 0 is often shown as “1” on nodes.
+        </p>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-400">Test:</span>
+          <TestButton run={() => api.testAction({ type: 'dmx', channels: range(1, 512, 255), fadeMs: 300 })} />
+          <span className="text-xs text-slate-500">all channels full</span>
+          <TestButton run={() => api.testAction({ type: 'dmx', channels: range(1, 512, 0), fadeMs: 300 })} />
+          <span className="text-xs text-slate-500">blackout</span>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+        <h3 className="text-sm font-semibold">🌈 WLED</h3>
+        {wled.map((d) => (
+          <div key={d.id} className="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
+            <TextInput className={field} value={d.name} placeholder="Name" onCommit={(name) => update(d.id, { name })} aria-label="Name" />
+            <TextInput className={field} value={d.host} placeholder="IP, e.g. 192.168.1.50" onCommit={(host) => update(d.id, { host: host.trim() })} aria-label="IP address" />
+            <TestButton
+              run={() =>
+                api.testAction({ type: 'wled', deviceId: d.id, mode: 'toggle', preset: 1, color: '#ffffff', brightness: 255, effect: 0, fadeMs: 0 })
+              }
+            />
+            <button onClick={() => setWled(wled.filter((x) => x.id !== d.id))} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Remove">✕</button>
+          </div>
+        ))}
+        <button onClick={() => setWled([...wled, { id: crypto.randomUUID(), name: `WLED ${wled.length + 1}`, host: '' }])} className={`${smallBtn} self-start`}>
+          + Add WLED device
+        </button>
+        <p className={hint}>Test toggles the light on or off.</p>
+      </section>
+
+      <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+        <h3 className="text-sm font-semibold">🎵 Music sync for WLED</h3>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={soundSync.enabled} onChange={(e) => setSync({ enabled: e.target.checked })} className="accent-sky-400" />
+          Send the music to WLED's audio-reactive effects
+        </label>
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <span className={label}>Target IP</span>
+            <TextInput className={field} value={soundSync.host} placeholder="all (multicast)" onCommit={(host) => setSync({ host: host.trim() })} />
+          </div>
+          <div>
+            <span className={label}>Port</span>
+            <NumberInput className={field} min={1} max={65535} value={soundSync.port} onCommit={(port) => setSync({ port })} />
+          </div>
+          <div>
+            <span className={label}>Sensitivity · {soundSync.gain.toFixed(1)}×</span>
+            <input type="range" min={0.3} max={3} step={0.1} value={soundSync.gain} onChange={(e) => setSync({ gain: Number(e.target.value) })} className="mt-2 w-full accent-sky-400" />
+          </div>
+        </div>
+        <p className={hint}>
+          Control Center analyses the sound it's playing (before the master volume) and sends it as WLED “UDP Sound Sync”, so strips
+          react to the actual track with no microphone. On each WLED: Config → Usermods → AudioReactive → Sync: <b>Receive</b>, port
+          11988. Then pick a music effect (GEQ, Gravimeter, Waterfall, Puddles…). Leave the IP blank to reach every strip at once.
+        </p>
+      </section>
+    </>
+  )
+}
+
+function OutletsTab({ integrations, set, api }: TabProps) {
+  const outlets = integrations.outlets
+  const setOutlets = (list: OutletDevice[]): void => set({ outlets: list })
+  const update = (id: string, patch: Partial<OutletDevice>): void => setOutlets(outlets.map((d) => (d.id === id ? { ...d, ...patch } : d)))
+
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className="text-sm font-semibold">🔌 Smart outlets</h3>
+      {outlets.map((d) => (
+        <div key={d.id} className="flex flex-col gap-2 rounded-lg border border-slate-800 p-3">
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput className={field} value={d.name} placeholder="Name" onCommit={(name) => update(d.id, { name })} aria-label="Name" />
+            <TextInput className={field} value={d.host} placeholder="IP address" onCommit={(host) => update(d.id, { host: host.trim() })} aria-label="IP address" />
+          </div>
+          <div className="grid grid-cols-[1fr_6rem_auto_auto] items-center gap-2">
+            <select className={field} value={d.kind} onChange={(e) => update(d.id, { kind: e.target.value as OutletKind })} aria-label="Type">
+              {Object.entries(OUTLET_KIND_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <NumberInput className={field} min={0} max={15} value={d.channel} onCommit={(channel) => update(d.id, { channel })} aria-label="Relay or outlet number" title="Relay / outlet number, starting at 0" />
+            <TestButton run={() => api.testAction({ type: 'outlet', deviceId: d.id, state: 'toggle' })} />
+            <button onClick={() => setOutlets(outlets.filter((x) => x.id !== d.id))} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Remove">✕</button>
+          </div>
+        </div>
+      ))}
+      <button
+        onClick={() => setOutlets([...outlets, { id: crypto.randomUUID(), name: `Outlet ${outlets.length + 1}`, host: '', kind: 'shelly-gen2', channel: 0 }])}
+        className={`${smallBtn} self-start`}
+      >
+        + Add outlet
+      </button>
+      <p className={hint}>
+        Talks to each device directly on the local network, with no cloud account. Sonoff plugs need DIY / LAN mode turned on (or
+        Tasmota flashed, then pick Tasmota); for a multi-channel Sonoff, the number is the channel. The number is the relay or outlet, starting at 0 (for
+        single plugs, leave it at 0). Kasa plugs on the newest firmware (KLAP) aren't supported yet. Test toggles the outlet.
+      </p>
+    </section>
+  )
+}
+
+function SpotifyTab({ state, set, api }: { state: AppState; set: TabProps['set']; api: DesktopApi }) {
+  const spotify = state.settings.integrations.spotify
+  const [devices, setDevices] = useState<SpotifyDeviceInfo[] | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const loadDevices = async (): Promise<void> => {
+    const r = await api.spotifyDevices()
+    if (r.error) setMessage(r.error)
+    else setDevices(r.devices ?? [])
+  }
+
+  return (
+    <section className="flex flex-col gap-4">
+      <h3 className="text-sm font-semibold">🟢 Spotify</h3>
+      <ol className="list-decimal space-y-1 pl-5 text-xs text-slate-400">
+        <li>
+          At <span className="font-mono text-slate-300">developer.spotify.com/dashboard</span>, create an app and select “Web API”.
+        </li>
+        <li>
+          Add this Redirect URI exactly: <span className="select-all font-mono text-sky-300">{SPOTIFY_REDIRECT_URI}</span>
+        </li>
+        <li>Paste the app's Client ID below and click Connect. The account needs Spotify Premium.</li>
+      </ol>
+      <div>
+        <span className={label}>Client ID</span>
+        <TextInput className={field} value={spotify.clientId} onCommit={(clientId) => set({ spotify: { ...spotify, clientId: clientId.trim() } })} />
+      </div>
+      <div className="flex items-center gap-3">
+        {state.spotify.connected ? (
+          <>
+            <span className="text-sm text-emerald-400">Connected{state.spotify.user ? ` as ${state.spotify.user}` : ''}</span>
+            <button onClick={() => void api.spotifyDisconnect()} className={smallBtn}>Disconnect</button>
+          </>
+        ) : (
+          <button
+            disabled={busy || !spotify.clientId}
+            onClick={async () => {
+              setBusy(true)
+              setMessage('Finish signing in in your browser…')
+              const err = await api.spotifyConnect()
+              setMessage(err)
+              setBusy(false)
+            }}
+            className="rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-600 disabled:opacity-50"
+          >
+            Connect Spotify
+          </button>
+        )}
+      </div>
+      {message && <p className="text-xs text-amber-400">{message}</p>}
+
+      {state.spotify.connected && (
+        <div>
+          <span className={label}>Play on</span>
+          <div className="flex gap-2">
+            <select
+              className={field}
+              value={spotify.deviceId}
+              onFocus={() => devices === null && void loadDevices()}
+              onChange={(e) => set({ spotify: { ...spotify, deviceId: e.target.value } })}
+            >
+              <option value="">Whichever device is active</option>
+              {spotify.deviceId && !devices?.some((d) => d.id === spotify.deviceId) && (
+                <option value={spotify.deviceId}>Saved device</option>
+              )}
+              {devices?.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.type}){d.is_active ? ' · active' : ''}
+                </option>
+              ))}
+            </select>
+            <button onClick={() => void loadDevices()} className={smallBtn}>Refresh</button>
+          </div>
+          <p className={hint}>
+            Spotify plays on a Spotify Connect device, such as the Spotify app on a laptop or phone, or a speaker. Devices only show up
+            while Spotify is open on them.
+          </p>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function range(from: number, to: number, value: number): { channel: number; value: number }[] {
+  return Array.from({ length: to - from + 1 }, (_, i) => ({ channel: from + i, value }))
+}

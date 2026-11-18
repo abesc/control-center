@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { type AppState, type MidiBinding, type PlaybackState, sameMidiControl } from '@shared/types'
+import type { DesktopApi } from '../../../preload/api'
+
+/** What the next MIDI message will be bound to. */
+export type MidiLearnTarget =
+  | { kind: 'tile'; tileId: string }
+  | { kind: 'stopAll' }
+  | { kind: 'masterVolume' }
+  | { kind: 'cueVolume' }
+
+const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B']
+
+export function describeMidi(b: MidiBinding): string {
+  const what = b.kind === 'note' ? `Note ${NOTE_NAMES[b.number % 12]}${Math.floor(b.number / 12) - 1} (${b.number})` : `CC ${b.number}`
+  return `${what} · ch ${b.channel + 1}${b.device ? ` · ${b.device}` : ''}`
+}
+
+interface Options {
+  api: DesktopApi
+  state: AppState | null
+  playback: PlaybackState
+  trigger: (tileId: string) => void
+  stopAll: () => void
+}
+
+/**
+ * USB MIDI through Web MIDI (built into Chromium, so no drivers or native
+ * modules, on Mac and Windows). Notes and CC buttons fire tiles and Stop All;
+ * CC faders set volumes. With feedback on, pads light while their tile plays.
+ */
+export function useMidi({ api, state, playback, trigger, stopAll }: Options) {
+  const [access, setAccess] = useState<MIDIAccess | null>(null)
+  const [devices, setDevices] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [learning, setLearning] = useState<MidiLearnTarget | null>(null)
+  const latest = useRef({ state, trigger, stopAll, learning, api })
+  latest.current = { state, trigger, stopAll, learning, api }
+  const ccValues = useRef(new Map<string, number>())
+
+  const enabled = state?.settings.midi.enabled ?? false
+
+  useEffect(() => {
+    if (!enabled) {
+      setAccess(null)
+      setDevices([])
+      return
+    }
+    let live = true
+    navigator
+      .requestMIDIAccess({ sysex: false })
+      .then((a) => {
+        if (!live) return
+        setAccess(a)
+        setError(null)
+      })
+      .catch((err) => setError(`MIDI unavailable: ${String(err)}`))
+    return () => {
+      live = false
+    }
+  }, [enabled])
+
+  // Listen to every input, and keep the device list current as things are plugged in.
+  useEffect(() => {
+    if (!access) return
+    const onMessage = (e: MIDIMessageEvent): void => {
+      const data = e.data
+      if (!data || data.length < 3) return
+      const device = (e.target as MIDIInput).name ?? null
+      const status = data[0] & 0xf0
+      const channel = data[0] & 0x0f
+      const number = data[1]
+      const value = data[2]
+      const isNoteOn = status === 0x90 && value > 0
+      const isCC = status === 0xb0
+      if (!isNoteOn && !isCC) return
+      const binding: MidiBinding = { kind: isCC ? 'cc' : 'note', channel, number, device }
+      const { state: st, trigger: fire, stopAll: stop, learning: learn, api: a } = latest.current
+      if (!st) return
+
+      if (learn) {
+        // Volumes need a fader or knob (CC); everything else takes a note or a CC button.
+        if ((learn.kind === 'masterVolume' || learn.kind === 'cueVolume') && !isCC) return
+        if (learn.kind === 'tile') void a.updateTile(learn.tileId, { midi: binding })
+        else void a.updateSettings({ midi: { ...st.settings.midi, [learn.kind]: binding } })
+        setLearning(null)
+        return
+      }
+
+      const m = st.settings.midi
+      if (isCC) {
+        const key = `${device}|${channel}|${number}`
+        const prev = ccValues.current.get(key) ?? 0
+        ccValues.current.set(key, value)
+        if (m.masterVolume && sameMidiControl(m.masterVolume, binding)) return void a.updateSettings({ masterVolume: value / 127 })
+        if (m.cueVolume && sameMidiControl(m.cueVolume, binding)) return void a.updateSettings({ cueVolume: value / 127 })
+        // A CC used as a button fires as it crosses the middle going up.
+        if (!(prev < 64 && value >= 64)) return
+      }
+      if (m.stopAll && sameMidiControl(m.stopAll, binding)) return stop()
+      for (const tile of Object.values(st.tiles)) {
+        if (tile.midi && sameMidiControl(tile.midi, binding)) fire(tile.id)
+      }
+    }
+    const attach = (): void => {
+      access.inputs.forEach((input) => (input.onmidimessage = onMessage))
+      setDevices([...access.inputs.values()].map((i) => i.name ?? 'MIDI device'))
+    }
+    attach()
+    access.onstatechange = attach
+    return () => {
+      access.inputs.forEach((input) => (input.onmidimessage = null))
+      access.onstatechange = null
+    }
+  }, [access])
+
+  // Pad lights: tell the controller which tiles are playing.
+  const lit = useRef(new Map<string, number>())
+  useEffect(() => {
+    if (!access || !state?.settings.midi.feedback) return
+    for (const tile of Object.values(state.tiles)) {
+      const b = tile.midi
+      if (!b) continue
+      const p = playback[tile.id]
+      const level = !p ? 0 : p.paused ? 40 : 127
+      if (lit.current.get(tile.id) === level) continue
+      lit.current.set(tile.id, level)
+      const msg = b.kind === 'note' ? [0x90 | b.channel, b.number, level] : [0xb0 | b.channel, b.number, level]
+      access.outputs.forEach((out) => {
+        // Controllers name their input and output ports the same.
+        if (b.device === null || out.name === b.device) out.send(msg)
+      })
+    }
+  }, [access, playback, state])
+
+  const learn = useCallback((target: MidiLearnTarget | null) => setLearning(target), [])
+  return { devices, error, learning, learn }
+}

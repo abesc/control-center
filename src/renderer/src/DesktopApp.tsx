@@ -1,0 +1,370 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Board, Tile } from '@shared/types'
+import { BoardGrid } from '@/components/BoardGrid'
+import { ScenesDialog } from '@/components/ScenesDialog'
+import { SettingsDialog } from '@/components/SettingsDialog'
+import { Sidebar } from '@/components/Sidebar'
+import { TileEditor } from '@/components/TileEditor'
+import { VolumeSlider } from '@/components/VolumeSlider'
+import { NowPlaying } from '@/components/NowPlaying'
+import { clickModeFor } from '@/lib/clicks'
+import { comboFromEvent, isTypingTarget } from '@/lib/hotkeys'
+import { useDesktop } from '@/lib/useDesktop'
+import { useMidi } from '@/lib/useMidi'
+
+const MIN_COLUMNS = 2
+const MAX_COLUMNS = 16
+
+export function DesktopApp() {
+  const {
+    api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
+    getWaveform, previewFrom, stopPreview, seek, togglePause, stopTile
+  } = useDesktop()
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [scenesOpen, setScenesOpen] = useState(false)
+  const recording = useRef(false)
+  const midi = useMidi({ api, state, playback, trigger, stopAll })
+  const [imagesProgress, setImagesProgress] = useState<{ done: number; total: number; title: string } | null>(null)
+  const [imagesResult, setImagesResult] = useState<string | null>(null)
+  useEffect(() => api.onImagesProgress(setImagesProgress), [api])
+
+  const boards = state?.boards ?? []
+  const board: Board | undefined = boards.find((b) => b.id === activeId) ?? boards.find((b) => !b.hidden) ?? boards[0]
+  const selected: Tile | undefined = selectedId ? state?.tiles[selectedId] : undefined
+
+  // Zoom: fewer columns = bigger tiles. Stored per board.
+  const zoom = useCallback(
+    (delta: number) => {
+      if (!board) return
+      const columns = Math.min(MAX_COLUMNS, Math.max(MIN_COLUMNS, board.columns - delta))
+      if (columns !== board.columns) void api.updateBoard(board.id, { columns })
+    },
+    [api, board]
+  )
+
+  // Pinch on a trackpad (or Ctrl+scroll) zooms the board.
+  const pinch = useRef(0)
+  const onWheel = useCallback(
+    (e: React.WheelEvent) => {
+      if (!e.ctrlKey) return
+      pinch.current += e.deltaY
+      if (Math.abs(pinch.current) > 40) {
+        zoom(pinch.current < 0 ? 1 : -1)
+        pinch.current = 0
+      }
+    },
+    [zoom]
+  )
+
+  // Hotkeys work on every board, not only the one on screen.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (recording.current || isTypingTarget(e.target) || e.repeat) return
+      if (e.metaKey || e.ctrlKey) {
+        if (e.code === 'Equal' || e.code === 'NumpadAdd') return (e.preventDefault(), zoom(1))
+        if (e.code === 'Minus' || e.code === 'NumpadSubtract') return (e.preventDefault(), zoom(-1))
+        if (e.code === 'Digit0') return (e.preventDefault(), board && void api.updateBoard(board.id, { columns: 6 }))
+      }
+      if (e.code === 'Escape') {
+        e.preventDefault()
+        return stopAll(e.shiftKey)
+      }
+      const combo = comboFromEvent(e)
+      if (!combo || !state) return
+      const matches = Object.values(state.tiles).filter((t) => t.hotkey === combo)
+      if (!matches.length) return
+      e.preventDefault()
+      matches.forEach((t) => trigger(t.id))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [state, trigger, stopAll, zoom, board, api])
+
+  const onPress = useCallback(
+    (tileId: string, e: React.PointerEvent) => {
+      if (editing) return setSelectedId(tileId)
+      if (!state) return
+      const mode = clickModeFor(e, state.settings.clicks)
+      if (mode === 'edit') {
+        setEditing(true)
+        return setSelectedId(tileId)
+      }
+      trigger(tileId, mode)
+    },
+    [editing, trigger, state]
+  )
+
+  const loadEffects = useCallback(async (deviceId: string) => (await api.wledEffects(deviceId)).effects ?? null, [api])
+
+  const onRecordingChange = useCallback((r: boolean) => (recording.current = r), [])
+  const updateSelected = useCallback(
+    (patch: Partial<Tile>) => selectedId && void api.updateTile(selectedId, patch),
+    [api, selectedId]
+  )
+
+  if (!state) return <div className="flex h-full items-center justify-center text-slate-500">Loading…</div>
+
+  const playingCount = Object.keys(playback).length
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-800 bg-slate-950 px-4 py-2">
+        <h1 className="mr-2 text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
+        {board && (
+          <VolumeSlider label={board.label.slice(0, 8)} value={board.volume} onChange={(v) => void api.updateBoard(board.id, { volume: v })} />
+        )}
+        <VolumeSlider label="Master" value={state.settings.masterVolume} onChange={(v) => void api.updateSettings({ masterVolume: v })} />
+        <VolumeSlider label="🎧 Cue" value={state.settings.cueVolume} onChange={(v) => void api.updateSettings({ cueVolume: v })} />
+        {board && (
+          <div className="flex items-center gap-1" role="group" aria-label="Tile size">
+            <button onClick={() => zoom(-1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Smaller tiles (⌘−)" aria-label="Smaller tiles">−</button>
+            <button onClick={() => zoom(1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Bigger tiles (⌘+)" aria-label="Bigger tiles">+</button>
+          </div>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            onClick={() => {
+              setEditing((x) => !x)
+              setSelectedId(null)
+            }}
+            className={`rounded-md px-3 py-1.5 text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+          >
+            {editing ? 'Done editing' : 'Edit'}
+          </button>
+          <button onClick={() => setScenesOpen(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
+            🎬 Scenes
+          </button>
+          <button onClick={() => setSettingsOpen(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
+            Settings
+          </button>
+          <button
+            onClick={(e) => stopAll(e.shiftKey)}
+            title="Esc fades out everything. Shift+Esc (or shift-click) cuts immediately."
+            className={`rounded-md px-4 py-1.5 text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
+          >
+            STOP ALL {playingCount > 0 && `(${playingCount})`}
+          </button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {(boards.length > 0 || state.settings.libraryPath) && (
+          <Sidebar
+            boards={boards}
+            activeId={board?.id ?? null}
+            onSelect={setActiveId}
+            onCreate={async (name) => {
+              const id = await api.createBoard(name)
+              if (id !== null) setActiveId(id)
+            }}
+          />
+        )}
+
+        <main className="min-w-0 flex-1 overflow-y-auto p-4" onWheel={onWheel}>
+          {!state.settings.libraryPath ? (
+            <Welcome onChoose={() => void api.chooseLibrary()} />
+          ) : !board ? (
+            <EmptyLibrary path={state.settings.libraryPath} onOpen={() => void api.reveal()} />
+          ) : (
+            <>
+              {editing && (
+                <BoardSettingsBar
+                  board={board}
+                  canDelete={board.tileIds.every((id) => state.tiles[id]?.boardId !== undefined)}
+                  onChange={(p) => void api.updateBoard(board.id, p)}
+                  onAddTile={async () => setSelectedId(await api.createTile(board.id))}
+                  imagesProgress={imagesProgress}
+                  onFindImages={async () => {
+                    const r = await api.autoFillImages(board.id)
+                    setImagesResult(r.error ? r.error : `Added ${r.found} image${r.found === 1 ? '' : 's'}${r.none ? `; no match for ${r.none}` : ''}.`)
+                  }}
+                  imagesResult={imagesResult}
+                  onDelete={() => {
+                    void api.deleteBoard(board.id)
+                    setSelectedId(null)
+                    setActiveId(null)
+                  }}
+                />
+              )}
+              <BoardGrid
+                board={board}
+                tiles={state.tiles}
+                playback={playback}
+                cuePlayback={cuePlayback}
+                columns={board.columns}
+                displayDefaults={state.settings.tileDisplay}
+                editing={editing}
+                selectedId={selectedId}
+                onPress={onPress}
+                onReorder={(order) => void api.updateBoard(board.id, { order })}
+              />
+            </>
+          )}
+        </main>
+
+        {editing && selected && (
+          <TileEditor
+            tile={selected}
+            tiles={state.tiles}
+            integrations={state.settings.integrations}
+            scenes={state.scenes}
+            level={state.settings.normalize}
+            clicks={state.settings.clicks}
+            displayDefaults={state.settings.tileDisplay}
+            onSearchImages={(q) => api.searchImages(q)}
+            onUseImage={(r) => api.useImage(selected.id, r)}
+            midi={midi}
+            playback={playback[selected.id]}
+            cuePlayback={cuePlayback[selected.id]}
+            getWaveform={getWaveform}
+            onPreviewFrom={(sec) => previewFrom(selected.id, sec)}
+            onStopPreview={() => stopPreview(selected.id)}
+            loadEffects={loadEffects}
+            onChange={updateSelected}
+            onChooseImage={() => void api.chooseTileImage(selected.id)}
+            onReveal={() => void api.reveal(selected.id)}
+            onPreview={() => trigger(selected.id, 'preview')}
+            onTestAction={(action) => api.testAction(action)}
+            onDelete={() => {
+              void api.deleteTile(selected.id)
+              setSelectedId(null)
+            }}
+            onClose={() => setSelectedId(null)}
+            onRecordingChange={onRecordingChange}
+          />
+        )}
+      </div>
+
+      <NowPlaying tiles={state.tiles} playback={playback} onSeek={seek} onPauseResume={togglePause} onStop={stopTile} />
+
+      {/* Floats over the board so it never shifts the layout. A single re-measure (after a trim) isn't worth showing. */}
+      {leveling && leveling.total > 1 && (
+        <div
+          className="pointer-events-none fixed bottom-3 right-4 z-30 rounded-full bg-slate-900/90 px-3 py-1 text-xs text-slate-300 shadow ring-1 ring-slate-700"
+          title="Measuring each sound's loudness once, so they all play at the same level"
+        >
+          Measuring loudness {leveling.done}/{leveling.total}…
+        </div>
+      )}
+
+      {errors.length > 0 && (
+        <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-col gap-2">
+          {errors.map(({ id, msg }) => (
+            <div key={id} className="flex items-center gap-3 rounded-lg bg-red-950 px-4 py-2 text-sm text-red-100 shadow-lg ring-1 ring-red-800">
+              <span>{msg}</span>
+              <button onClick={() => dismissError(id)} className="text-red-300 hover:text-white" aria-label="Dismiss">✕</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {scenesOpen && <ScenesDialog state={state} api={api} loadEffects={loadEffects} onClose={() => setScenesOpen(false)} />}
+      {settingsOpen && <SettingsDialog state={state} api={api} midi={midi} onClose={() => setSettingsOpen(false)} />}
+    </div>
+  )
+}
+
+interface BoardBarProps {
+  board: Board
+  imagesProgress: { done: number; total: number; title: string } | null
+  imagesResult: string | null
+  onFindImages: () => void
+  /** True when the board has no sound files, only custom tiles. */
+  canDelete: boolean
+  onChange: (p: Partial<Board>) => void
+  onAddTile: () => void
+  onDelete: () => void
+}
+
+function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, imagesProgress, imagesResult, onFindImages }: BoardBarProps) {
+  const [name, setName] = useState(board.name ?? '')
+  const [tags, setTags] = useState(board.tags.join(', '))
+  useEffect(() => {
+    setName(board.name ?? '')
+    setTags(board.tags.join(', '))
+  }, [board.id, board.name, board.tags])
+  const input = 'rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm'
+
+  return (
+    <div className="mb-4 flex flex-wrap items-end gap-4 rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-400">
+      <label className="flex flex-col gap-1">
+        Board name
+        <input
+          className={input}
+          value={name}
+          placeholder={board.id.split('/').pop() || 'Library'}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => onChange({ name: name.trim() || null })}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        Tags (comma separated)
+        <input
+          className={`${input} w-64`}
+          value={tags}
+          placeholder="color war, music"
+          onChange={(e) => setTags(e.target.value)}
+          onBlur={() => onChange({ tags: [...new Set(tags.split(',').map((t) => t.trim()).filter(Boolean))] })}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        Columns · {board.columns}
+        <input type="range" min={2} max={16} value={board.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })} className="w-32 accent-sky-400" />
+      </label>
+      <button
+        onClick={() => onChange({ hidden: !board.hidden })}
+        className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700"
+        title="Hidden boards stay out of the sidebar and the tablet. Their sounds still work from hotkeys and MIDI."
+      >
+        {board.hidden ? 'Unhide board' : 'Hide board'}
+      </button>
+      <button onClick={onAddTile} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700">
+        + Add tile
+      </button>
+      <button
+        onClick={onFindImages}
+        disabled={!!imagesProgress}
+        className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700 disabled:opacity-60"
+        title="Look up a free-licensed picture for each tile that has none (Wikimedia Commons)"
+      >
+        {imagesProgress ? `Finding images ${imagesProgress.done + 1}/${imagesProgress.total}…` : '🖼 Find images'}
+      </button>
+      {imagesResult && !imagesProgress && <span className="text-xs text-slate-400">{imagesResult}</span>}
+      {canDelete && (
+        <button onClick={onDelete} className="rounded-md px-3 py-1.5 text-sm text-red-300 hover:bg-red-950">
+          Delete board
+        </button>
+      )}
+      <p className="ml-auto max-w-xs text-slate-500">
+        Click a tile to edit it. Drag to reorder. “Add tile” makes a tile with no sound, for lights, outlets or Spotify.
+      </p>
+    </div>
+  )
+}
+
+function Welcome({ onChoose }: { onChoose: () => void }) {
+  return (
+    <div className="mx-auto mt-24 max-w-md text-center">
+      <h2 className="text-xl font-semibold text-slate-100">Choose your sound library</h2>
+      <p className="mt-2 text-sm text-slate-400">
+        Pick a folder of sound files. Each subfolder becomes a board, and anything you drop in later shows up on its own.
+      </p>
+      <button onClick={onChoose} className="mt-6 rounded-lg bg-sky-600 px-5 py-2.5 font-medium text-white hover:bg-sky-500">
+        Choose folder…
+      </button>
+    </div>
+  )
+}
+
+function EmptyLibrary({ path, onOpen }: { path: string; onOpen: () => void }) {
+  return (
+    <div className="mx-auto mt-24 max-w-md text-center">
+      <h2 className="text-xl font-semibold text-slate-100">No sounds yet</h2>
+      <p className="mt-2 break-all text-sm text-slate-400">Drop audio files into {path}. Make subfolders for separate boards.</p>
+      <button onClick={onOpen} className="mt-6 rounded-lg bg-slate-800 px-5 py-2.5 text-sm hover:bg-slate-700">Open folder</button>
+    </div>
+  )
+}

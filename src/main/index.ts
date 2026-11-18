@@ -1,0 +1,390 @@
+import { randomUUID } from 'node:crypto'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
+import { extname, join, normalize, sep } from 'node:path'
+import { Readable } from 'node:stream'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
+import type { AppSettings, AppState, BoardSettings, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
+import { errorText, Integrations } from './integrations'
+import { queryFromTitle, saveImage, searchImages, thumbnails } from './images'
+import { Library } from './library'
+import { RemoteServer } from './remote'
+import { Store, storeFile } from './store'
+
+// CC_USER_DATA points the app at a separate settings folder (testing, or a second profile).
+if (process.env.CC_USER_DATA) app.setPath('userData', process.env.CC_USER_DATA)
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'cc-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }
+])
+
+if (!app.requestSingleInstanceLock()) app.quit()
+// Windows groups taskbar entries and notifications by this id; match the installer's appId.
+if (process.platform === 'win32') app.setAppUserModelId('org.moshava.controlcenter')
+// Remote triggers arrive without a user gesture; let them play.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
+
+const imagesDir = join(app.getPath('userData'), 'images')
+const store = new Store(storeFile(app.getPath('userData')))
+const library = new Library(store)
+let playback: PlaybackState = {}
+let win: BrowserWindow | null = null
+
+function reportError(msg: string): void {
+  console.error(msg)
+  win?.webContents.send('error', msg)
+}
+
+const integrations = new Integrations(store, reportError)
+
+/** The state remote clients see: the same, minus the password. */
+function remoteState(): AppState {
+  const state = store.snapshot(remote.urls())
+  return { ...state, settings: { ...state.settings, remote: { ...state.settings.remote, password: '' } } }
+}
+
+const remote = new RemoteServer({
+  staticDir: process.env.ELECTRON_RENDERER_URL ? null : join(__dirname, '../renderer'),
+  devUrl: process.env.ELECTRON_RENDERER_URL ?? null,
+  imagesDir,
+  getPassword: () => store.settings.remote.password,
+  getState: remoteState,
+  getPlayback: () => playback,
+  command: (cmd) => sendCommand(cmd),
+  setMasterVolume: (volume) => store.updateSettings({ masterVolume: volume }),
+  setBoardVolume: (boardId, volume) => store.updateBoard(boardId, { volume })
+})
+
+function sendCommand(cmd: RemoteCommand): void {
+  // Audio plays in the desktop window, so remote commands are forwarded there.
+  win?.webContents.send('remote:command', cmd)
+}
+
+store.onChange(() => {
+  win?.webContents.send('state', store.snapshot(remote.urls()))
+  remote.broadcast({ type: 'state', state: remoteState() })
+  integrations.applySettings(store.settings)
+})
+
+async function applyRemoteSettings(): Promise<void> {
+  const { enabled, port } = store.settings.remote
+  try {
+    if (enabled) await remote.start(port)
+    else await remote.stop()
+  } catch (err) {
+    console.error('Remote server failed to start:', err)
+    dialog.showErrorBox('Remote control', `Could not start the remote server on port ${port}.\n${String(err)}`)
+  }
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 800,
+    minHeight: 500,
+    backgroundColor: store.settings.theme.background,
+    title: 'Control Center',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      // Keep audio timing steady while the window is in the background.
+      backgroundThrottling: false
+    }
+  })
+  win.on('closed', () => (win = null))
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+// ---- media protocol: cc-media://library/<path> and cc-media://images/<name> ---
+
+const AUDIO_TYPES: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.webm': 'audio/webm',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp'
+}
+
+function resolveMedia(url: URL): string | null {
+  const rel = decodeURIComponent(url.pathname.replace(/^\//, ''))
+  if (url.host === 'library') return library.resolve(rel)
+  if (url.host === 'images') {
+    const full = normalize(join(imagesDir, rel))
+    return full.startsWith(imagesDir + sep) ? full : null
+  }
+  return null
+}
+
+/** Serves files with Range support so long tracks can stream and seek. */
+function serveFile(full: string, range: string | null): Response {
+  const size = statSync(full).size
+  const type = AUDIO_TYPES[extname(full).toLowerCase()] ?? 'application/octet-stream'
+  const m = range?.match(/bytes=(\d*)-(\d*)/)
+  if (m && (m[1] || m[2])) {
+    const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
+    const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
+    if (start >= size || start > end) {
+      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } })
+    }
+    const body = Readable.toWeb(createReadStream(full, { start, end })) as ReadableStream
+    return new Response(body, {
+      status: 206,
+      headers: {
+        'Content-Type': type,
+        'Content-Length': String(end - start + 1),
+        'Content-Range': `bytes ${start}-${end}/${size}`,
+        'Accept-Ranges': 'bytes',
+        'Access-Control-Allow-Origin': '*'
+      }
+    })
+  }
+  const body = Readable.toWeb(createReadStream(full)) as ReadableStream
+  return new Response(body, {
+    headers: {
+      'Content-Type': type,
+      'Content-Length': String(size),
+      'Accept-Ranges': 'bytes',
+      'Access-Control-Allow-Origin': '*'
+    }
+  })
+}
+
+// ---- IPC -------------------------------------------------------------------
+
+function registerIpc(): void {
+  ipcMain.handle('state:get', () => store.snapshot(remote.urls()))
+  ipcMain.handle('playback:get', () => playback)
+
+  ipcMain.handle('tile:update', (_e, id: string, patch: Partial<Tile>) => {
+    const { id: _id, path: _path, fingerprint: _fp, boardId: _board, ...safe } = patch
+    store.updateTile(id, safe)
+  })
+
+  ipcMain.handle('board:update', (_e, id: string, patch: Partial<BoardSettings>) => store.updateBoard(id, patch))
+
+  ipcMain.handle('settings:update', async (_e, patch: Partial<AppSettings>) => {
+    const before = store.settings
+    store.updateSettings(patch)
+    const after = store.settings
+    if (after.libraryPath !== before.libraryPath) await library.start(after.libraryPath)
+    const r1 = before.remote
+    const r2 = after.remote
+    // A new password restarts the server, which drops clients using the old one.
+    if (r1.enabled !== r2.enabled || r1.port !== r2.port || r1.password !== r2.password) {
+      await applyRemoteSettings()
+      store.updateSettings({}) // re-broadcast so the new remote URLs show up
+    }
+  })
+
+  ipcMain.handle('library:choose', async () => {
+    if (!win) return
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Choose the sound library folder',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || !result.filePaths[0]) return
+    store.updateSettings({ libraryPath: result.filePaths[0] })
+    await library.start(result.filePaths[0])
+  })
+
+  ipcMain.handle('library:reveal', (_e, tileId?: string) => {
+    const tile = tileId ? store.getTile(tileId) : undefined
+    const full = tile ? library.resolve(tile.path) : null
+    if (full) shell.showItemInFolder(full)
+    else if (library.path) void shell.openPath(library.path)
+  })
+
+  ipcMain.handle('tile:chooseImage', async (_e, tileId: string) => {
+    if (!win || !store.getTile(tileId)) return
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Choose a tile image',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }]
+    })
+    const src = result.filePaths[0]
+    if (result.canceled || !src) return
+    mkdirSync(imagesDir, { recursive: true })
+    const name = `${randomUUID()}${extname(src).toLowerCase()}`
+    copyFileSync(src, join(imagesDir, name))
+    store.updateTile(tileId, { image: name })
+  })
+
+  // ---- custom tiles and boards ----
+  ipcMain.handle('tile:create', (_e, boardId: string) => store.createCustomTile(boardId))
+  ipcMain.handle('tile:delete', (_e, id: string) => store.deleteCustomTile(id))
+  ipcMain.handle('board:create', (_e, name: string) => {
+    const id = name.replace(/[\\/:*?"<>|]/g, '').replace(/^\.+/, '').trim()
+    if (!id) return null
+    // A real folder, so sound files can be dropped onto the new board.
+    if (library.path) mkdirSync(join(library.path, id), { recursive: true })
+    store.updateBoard(id, { created: true })
+    return id
+  })
+  ipcMain.handle('board:delete', (_e, id: string) => store.deleteBoard(id))
+
+  // ---- device actions ----
+  ipcMain.handle('tile:runActions', (_e, tileId: string) => {
+    const tile = store.getTile(tileId)
+    if (tile) void integrations.run(tile.actions)
+  })
+  ipcMain.handle('action:test', async (_e, action: DeviceAction) => {
+    try {
+      await integrations.runOne(action)
+      return null
+    } catch (err) {
+      return errorText(err)
+    }
+  })
+
+  // Device actions from a timed cue in a playing track.
+  ipcMain.handle('actions:run', (_e, actions: DeviceAction[]) => void integrations.run(actions))
+  ipcMain.on('soundsync:frame', (_e, frame: SoundFrame) => integrations.sendSoundFrame(frame))
+
+  // ---- scenes ----
+  ipcMain.handle('scene:create', (_e, name: string) => store.createScene(name))
+  ipcMain.handle('scene:update', (_e, id: string, patch: Partial<Omit<Scene, 'id'>>) => store.updateScene(id, patch))
+  ipcMain.handle('scene:delete', (_e, id: string) => store.deleteScene(id))
+  ipcMain.handle('scene:capture', () => integrations.capture())
+  ipcMain.handle('wled:effects', async (_e, deviceId: string) => {
+    try {
+      return { effects: await integrations.effects(deviceId) }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
+
+  // ---- Spotify ----
+  ipcMain.handle('spotify:connect', async () => {
+    try {
+      await integrations.spotify.connect(store.settings.integrations.spotify.clientId)
+      return null
+    } catch (err) {
+      return errorText(err)
+    }
+  })
+  ipcMain.handle('spotify:disconnect', () => integrations.spotify.disconnect())
+  ipcMain.handle('spotify:devices', async () => {
+    try {
+      return { devices: await integrations.spotify.devices() }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
+
+  // ---- images found online (Wikimedia Commons) ----
+  ipcMain.handle('images:search', async (_e, query: string) => {
+    try {
+      const results = await searchImages(query)
+      return { results, thumbs: await thumbnails(results) }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
+  ipcMain.handle('images:use', async (_e, tileId: string, result: ImageResult) => {
+    try {
+      const { name, credit } = await saveImage(result, imagesDir)
+      store.updateTile(tileId, { image: name, imageCredit: credit })
+      return null
+    } catch (err) {
+      return errorText(err)
+    }
+  })
+  let autoFillRunning = false
+  ipcMain.handle('images:autoFill', async (_e, boardId: string) => {
+    if (autoFillRunning) return { error: 'Already finding images' }
+    autoFillRunning = true
+    const state = store.snapshot([])
+    const board = state.boards.find((b) => b.id === boardId)
+    const todo = (board?.tileIds ?? []).map((id) => state.tiles[id]).filter((t) => t && !t.image)
+    let found = 0
+    let none = 0
+    try {
+      for (const [i, tile] of todo.entries()) {
+        win?.webContents.send('images:progress', { done: i, total: todo.length, title: tile.title })
+        // Try the cleaned title, then drop trailing words for a broader match.
+        const words = queryFromTitle(tile.title).split(' ').filter(Boolean)
+        let pick: ImageResult | undefined
+        for (let n = words.length; n > 0 && !pick && words.length - n < 2; n--) {
+          if (n < words.length) await new Promise((r) => setTimeout(r, 1000))
+          pick = (await searchImages(words.slice(0, n).join(' '), 3))[0]
+        }
+        if (!pick) {
+          none++
+          continue
+        }
+        try {
+          const { name, credit } = await saveImage(pick, imagesDir)
+          store.updateTile(tile.id, { image: name, imageCredit: credit })
+          found++
+        } catch {
+          none++
+        }
+        await new Promise((r) => setTimeout(r, 1000)) // Wikimedia rate-limits fast clients
+      }
+      return { found, none }
+    } catch (err) {
+      return { error: errorText(err), found, none }
+    } finally {
+      autoFillRunning = false
+      win?.webContents.send('images:progress', null)
+    }
+  })
+
+  ipcMain.on('playback:report', (_e, state: PlaybackState) => {
+    playback = state
+    remote.broadcast({ type: 'playback', playback })
+  })
+}
+
+// ---- lifecycle -------------------------------------------------------------
+
+app.on('second-instance', () => {
+  if (win?.isMinimized()) win.restore()
+  win?.focus()
+})
+
+app.whenReady().then(async () => {
+  protocol.handle('cc-media', (req) => {
+    const full = resolveMedia(new URL(req.url))
+    if (!full || !existsSync(full)) return new Response('Not found', { status: 404 })
+    return serveFile(full, req.headers.get('range'))
+  })
+
+  // No View menu: ⌘+/⌘− zoom the tiles, not the page. The Mac menu keeps
+  // Edit so copy and paste work in text fields; Windows needs no menu bar.
+  Menu.setApplicationMenu(
+    process.platform === 'darwin'
+      ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+      : null
+  )
+  registerIpc()
+  createWindow()
+  integrations.applySettings(store.settings)
+  await library.start(store.settings.libraryPath)
+  await applyRemoteSettings()
+  store.updateSettings({}) // publish remote URLs once the server is up
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => app.quit())
+
+app.on('before-quit', () => {
+  store.flush()
+  integrations.close()
+  void library.stop()
+  void remote.stop()
+})

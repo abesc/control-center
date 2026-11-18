@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState } from 'react'
+import { type Board, type PlaybackState, type Tile, type TileDisplay } from '@shared/types'
+import { TileButton } from './TileButton'
+
+const GAP_PX = 12
+/** Row height as a share of column width: tiles are a little wider than tall. */
+const ROW_RATIO = 0.78
+
+interface Props {
+  board: Board
+  tiles: Record<string, Tile>
+  playback: PlaybackState
+  cuePlayback?: PlaybackState
+  /** Fixed column count (desktop zoom), or a minimum tile width in px (tablet zoom). */
+  columns: number | { minTilePx: number }
+  displayDefaults: TileDisplay
+  editing?: boolean
+  selectedId?: string | null
+  onPress: (tileId: string, e: React.PointerEvent) => void
+  onReorder?: (order: string[]) => void
+}
+
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, editing, selectedId, onPress, onReorder }: Props) {
+  const [dragId, setDragId] = useState<string | null>(null)
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const ids = board.tileIds.filter((id) => tiles[id])
+
+  // Measure the grid so rows keep their shape at every zoom level.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const cols =
+    typeof columns === 'number'
+      ? columns
+      : Math.max(1, Math.floor((width + GAP_PX) / (columns.minTilePx + GAP_PX)))
+  const cellPx = width ? (width - GAP_PX * (cols - 1)) / cols : 140
+  const rowPx = Math.max(56, Math.round(cellPx * ROW_RATIO))
+
+  const drop = (targetId: string): void => {
+    if (!dragId || dragId === targetId || !onReorder) return
+    const order = ids.filter((id) => id !== dragId)
+    order.splice(order.indexOf(targetId), 0, dragId)
+    onReorder(order)
+  }
+
+  return (
+    <div ref={ref}>
+      {!ids.length ? (
+        <p className="p-8 text-center text-slate-400">This board has no sounds yet.</p>
+      ) : (
+        <div
+          className="grid grid-flow-row-dense"
+          style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: `${rowPx}px` }}
+        >
+          {ids.map((id) => (
+            <TileButton
+              key={id}
+              tile={tiles[id]}
+              display={tiles[id].display ?? displayDefaults}
+              cellPx={cellPx}
+              playback={playback[id]}
+              cuePlaying={!!cuePlayback?.[id]}
+              selected={selectedId === id}
+              editing={editing}
+              onPress={(e) => onPress(id, e)}
+              dragProps={
+                editing && onReorder
+                  ? {
+                      draggable: true,
+                      onDragStart: () => setDragId(id),
+                      onDragEnd: () => setDragId(null),
+                      onDragOver: (e) => e.preventDefault(),
+                      onDrop: (e) => {
+                        e.preventDefault()
+                        drop(id)
+                      }
+                    }
+                  : undefined
+              }
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

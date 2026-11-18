@@ -1,0 +1,51 @@
+@import 'tailwindcss';
+
+/*
+ * Theme. The app's grays (slate) and accent (sky) are remapped onto two
+ * colors from Settings: --bg (background) and --accent. lib/theme.ts sets
+ * those plus --fg (near-white on dark backgrounds, near-black on light ones).
+ * Each gray is a mix of background toward foreground, so text stays readable
+ * on any background. These unlayered rules override Tailwind's layered theme.
+ */
+:root {
+  --bg: #0b0f17;
+  --fg: #f1f5f9;
+  --accent: #38bdf8;
+  --accent-ink: #ffffff;
+
+  --color-slate-950: color-mix(in oklab, var(--bg), var(--fg) 3%);
+  --color-slate-900: color-mix(in oklab, var(--bg), var(--fg) 8%);
+  --color-slate-800: color-mix(in oklab, var(--bg), var(--fg) 15%);
+  --color-slate-700: color-mix(in oklab, var(--bg), var(--fg) 24%);
+  --color-slate-600: color-mix(in oklab, var(--bg), var(--fg) 36%);
+  --color-slate-500: color-mix(in oklab, var(--bg), var(--fg) 50%);
+  --color-slate-400: color-mix(in oklab, var(--bg), var(--fg) 63%);
+  --color-slate-300: color-mix(in oklab, var(--bg), var(--fg) 76%);
+  --color-slate-200: color-mix(in oklab, var(--bg), var(--fg) 87%);
+  --color-slate-100: color-mix(in oklab, var(--bg), var(--fg) 94%);
+
+  --color-sky-300: color-mix(in oklab, var(--accent), white 35%);
+  --color-sky-400: var(--accent);
+  --color-sky-500: color-mix(in oklab, var(--accent), black 10%);
+  --color-sky-600: color-mix(in oklab, var(--accent), black 22%);
+  --color-sky-700: color-mix(in oklab, var(--accent), black 34%);
+
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--color-slate-200);
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}

@@ -1,0 +1,218 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { networkInterfaces } from 'node:os'
+import { extname, join, normalize, sep } from 'node:path'
+import { WebSocketServer, type WebSocket } from 'ws'
+import type { AppState, ClientMessage, PlaybackState, RemoteCommand, ServerMessage } from '@shared/types'
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.json': 'application/json'
+}
+
+export interface RemoteHooks {
+  /** Built renderer folder (production), or null in dev. */
+  staticDir: string | null
+  /** Dev server URL to redirect the remote page to, in dev. */
+  devUrl: string | null
+  imagesDir: string
+  /** '' turns the password off. */
+  getPassword: () => string
+  /** State for remote clients, with secrets removed. */
+  getState: () => AppState
+  getPlayback: () => PlaybackState
+  command: (cmd: RemoteCommand) => void
+  setMasterVolume: (volume: number) => void
+  setBoardVolume: (boardId: string, volume: number) => void
+}
+
+/**
+ * HTTP + WebSocket server for the tablet remote and for Bitfocus Companion.
+ *
+ *   GET  /                    tablet web UI
+ *   WS   /ws                  live state, playback and commands
+ *   GET|POST /api/trigger/:id fire a tile (Companion "HTTP request" action)
+ *   GET|POST /api/stop-all    fade out everything (?hard=1 to cut)
+ *   GET  /api/state           boards and tiles as JSON
+ *
+ * Everything except the page itself needs the password: as ?key= on the URL
+ * or the X-Control-Key header. WebSocket clients with a wrong key are closed
+ * with code 4001.
+ */
+export class RemoteServer {
+  private http: Server | null = null
+  private wss: WebSocketServer | null = null
+  private port = 0
+
+  constructor(private readonly hooks: RemoteHooks) {}
+
+  async start(port: number): Promise<void> {
+    await this.stop()
+    const http = createServer((req, res) => this.handle(req, res))
+    const wss = new WebSocketServer({ noServer: true })
+    http.on('upgrade', (req, socket, head) => {
+      if (req.url?.split('?')[0] !== '/ws') return socket.destroy()
+      const key = new URL(req.url ?? '/', 'http://x').searchParams.get('key')
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        if (!this.authorized(key)) return ws.close(4001, 'Wrong password')
+        this.onSocket(ws)
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      http.once('error', reject)
+      http.listen(port, '0.0.0.0', () => resolve())
+    })
+    this.http = http
+    this.wss = wss
+    this.port = port
+  }
+
+  async stop(): Promise<void> {
+    for (const c of this.wss?.clients ?? []) c.terminate()
+    this.wss?.close()
+    await new Promise<void>((r) => (this.http ? this.http.close(() => r()) : r()))
+    this.http = null
+    this.wss = null
+    this.port = 0
+  }
+
+  get running(): boolean {
+    return !!this.http
+  }
+
+  urls(): string[] {
+    if (!this.port) return []
+    const out: string[] = []
+    for (const list of Object.values(networkInterfaces())) {
+      for (const net of list ?? []) {
+        if (net.family === 'IPv4' && !net.internal) out.push(`http://${net.address}:${this.port}`)
+      }
+    }
+    return out.length ? out : [`http://localhost:${this.port}`]
+  }
+
+  broadcast(msg: ServerMessage): void {
+    if (!this.wss) return
+    const data = JSON.stringify(msg)
+    for (const c of this.wss.clients) if (c.readyState === c.OPEN) c.send(data)
+  }
+
+  private authorized(key: string | null | undefined): boolean {
+    const password = this.hooks.getPassword()
+    if (!password) return true
+    // Compare digests so the check takes the same time whatever the input.
+    const digest = (v: string): Buffer => createHash('sha256').update(v).digest()
+    return timingSafeEqual(digest(key ?? ''), digest(password))
+  }
+
+  private onSocket(ws: WebSocket): void {
+    ws.send(JSON.stringify({ type: 'state', state: this.hooks.getState() } satisfies ServerMessage))
+    ws.send(JSON.stringify({ type: 'playback', playback: this.hooks.getPlayback() } satisfies ServerMessage))
+    ws.on('message', (raw) => {
+      let msg: ClientMessage
+      try {
+        msg = JSON.parse(String(raw))
+      } catch {
+        return
+      }
+      switch (msg.type) {
+        case 'trigger':
+          if (typeof msg.tileId === 'string') this.hooks.command({ type: 'trigger', tileId: msg.tileId })
+          break
+        case 'stopAll':
+          this.hooks.command({ type: 'stopAll', hard: !!msg.hard })
+          break
+        case 'seek':
+          if (typeof msg.tileId === 'string' && Number.isFinite(msg.sec)) this.hooks.command({ type: 'seek', tileId: msg.tileId, sec: Number(msg.sec) })
+          break
+        case 'pauseResume':
+        case 'stopTile':
+          if (typeof msg.tileId === 'string') this.hooks.command({ type: msg.type, tileId: msg.tileId })
+          break
+        case 'setMasterVolume':
+          this.hooks.setMasterVolume(clamp01(msg.volume))
+          break
+        case 'setBoardVolume':
+          if (typeof msg.boardId === 'string') this.hooks.setBoardVolume(msg.boardId, clamp01(msg.volume))
+          break
+      }
+    })
+  }
+
+  private handle(req: IncomingMessage, res: ServerResponse): void {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const path = decodeURIComponent(url.pathname)
+
+    const keyed = path.startsWith('/api/') || path.startsWith('/images/')
+    const key = url.searchParams.get('key') ?? (req.headers['x-control-key'] as string | undefined)
+    if (keyed && !this.authorized(key)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' })
+      return void res.end(JSON.stringify({ error: 'wrong or missing password (?key=…)' }))
+    }
+
+    if (path.startsWith('/api/')) return this.api(req, res, path, url)
+
+    if (path === '/' || path === '/remote' || path === '/remote.html') {
+      if (this.hooks.devUrl) {
+        res.writeHead(302, { Location: `${this.hooks.devUrl}/remote.html?ws=${req.headers.host}` })
+        return void res.end()
+      }
+      return this.file(res, this.hooks.staticDir, 'remote.html')
+    }
+    if (path.startsWith('/images/')) return this.file(res, this.hooks.imagesDir, path.slice('/images/'.length))
+    return this.file(res, this.hooks.staticDir, path.slice(1))
+  }
+
+  private api(req: IncomingMessage, res: ServerResponse, path: string, url: URL): void {
+    const json = (status: number, body: unknown): void => {
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' })
+      res.end(JSON.stringify(body))
+    }
+    if (req.method !== 'GET' && req.method !== 'POST') return json(405, { error: 'method not allowed' })
+
+    const trigger = path.match(/^\/api\/trigger\/([^/]+)$/)
+    if (trigger) {
+      const tileId = trigger[1]
+      if (!this.hooks.getState().tiles[tileId]) return json(404, { error: 'unknown tile' })
+      this.hooks.command({ type: 'trigger', tileId })
+      return json(200, { ok: true })
+    }
+    if (path === '/api/stop-all') {
+      this.hooks.command({ type: 'stopAll', hard: url.searchParams.get('hard') === '1' })
+      return json(200, { ok: true })
+    }
+    if (path === '/api/state') {
+      const { boards, tiles } = this.hooks.getState()
+      return json(200, {
+        boards: boards.map((b) => ({ id: b.id, label: b.label, tileIds: b.tileIds })),
+        tiles: Object.values(tiles).map((t) => ({ id: t.id, title: t.title, path: t.path }))
+      })
+    }
+    json(404, { error: 'not found' })
+  }
+
+  private file(res: ServerResponse, dir: string | null, rel: string): void {
+    const full = dir ? normalize(join(dir, rel)) : null
+    if (!dir || !full || !full.startsWith(normalize(dir) + sep) || !existsSync(full) || !statSync(full).isFile()) {
+      res.writeHead(404)
+      return void res.end('Not found')
+    }
+    res.writeHead(200, { 'Content-Type': TYPES[extname(full).toLowerCase()] ?? 'application/octet-stream' })
+    createReadStream(full).pipe(res)
+  }
+}
+
+function clamp01(v: unknown): number {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1
+}

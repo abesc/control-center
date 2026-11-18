@@ -1,0 +1,61 @@
+# Control Center
+
+A soundboard and show-control app for camp events. It runs on a laptop beside the one running FreeShow: FreeShow handles video and slides, and Control Center handles sound effects, music, lights and outlets.
+
+## Download
+
+Get the latest installer from **[Releases](../../releases/latest)**:
+
+- **Mac (Apple Silicon):** `Control-Center-…-mac-arm64.dmg`
+- **Mac (Intel):** `Control-Center-…-mac-x64.dmg`
+- **Windows 10/11:** `Control-Center-…-win-x64.exe`
+
+The builds aren't code-signed yet, so the first launch needs one extra click:
+
+- **Mac:** right-click the app and choose **Open**, then **Open** again. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Control Center.app"` once.
+- **Windows:** SmartScreen shows "Windows protected your PC": click **More info**, then **Run anyway**. When the firewall asks, allow **private networks** so tablets can connect.
+
+## What it does
+
+- **Boards are folders.** Choose a sound folder in Settings. Every subfolder becomes a board, and new files show up automatically. Your audio files are never modified.
+- **Tiles:** a picture (from a file or a free-licensed image found online), an emoji, a name and the file name, each turned on or off. Colors and sizes can be set per tile, and tiles can be dragged into any order. Zoom with − / +, ⌘+ / ⌘−, or a trackpad pinch.
+- **Playback:** decide what clicking a playing sound does (restart, pause, stop, fade, play another copy), per tile or as a default for short and long sounds. Modifier clicks can be set too; the defaults are ⌘-click to stop and right-click to preview in headphones.
+- **Trim:** drag handles on a waveform to cut a sound shorter, with an optional fade at the end.
+- **Auto-level:** every sound is played at the same average loudness (EBU R128).
+- **Now playing:** a timeline for each long sound that's playing, so you can jump ahead, pause or stop.
+- **Two outputs:** the room (main) and headphones (cue) for previewing.
+- **Stop all:** Esc fades everything out, and Shift+Esc cuts it immediately.
+- **Tablet remote and Bitfocus Companion:** open the address shown in Settings → Remote on any device on the same network. The password defaults to `123`.
+- **USB MIDI:** "learn" a pad for any tile. Map stop-all and volume faders, and pads can light up while their sound plays.
+- **Lights and more:**
+  - DMX (Art-Net or sACN)
+  - WLED, including music sync through WLED's audio-reactive effects
+  - Shelly, Tasmota, Kasa and Sonoff outlets
+  - Spotify
+  - Scenes that save and recall a lighting setup
+  - Timed cues that fire at points in a track
+- **Themes:** background and accent colors in Settings → Appearance.
+
+## Development
+
+```bash
+npm install
+npm run dev        # run with hot reload
+npm run build      # typecheck and build to out/
+npm run dist:mac   # .dmg files in dist/
+npm run dist:win   # Windows installer in dist/ (best built on Windows or in CI)
+```
+
+If Electron starts as plain Node, your terminal has `ELECTRON_RUN_AS_NODE=1` set (VS Code does this). Run `env -u ELECTRON_RUN_AS_NODE npm run dev` instead.
+
+`CLAUDE.md` describes the architecture and `PROJECT_BRIEF.md` records the requirements and decisions.
+
+## Releasing
+
+Bump `version` in `package.json`, commit, then tag and push:
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+GitHub Actions (`.github/workflows/release.yml`) builds the macOS and Windows installers and publishes them as a GitHub Release.

@@ -1,0 +1,123 @@
+import { useState } from 'react'
+import { BoardGrid } from '@/components/BoardGrid'
+import { NowPlaying } from '@/components/NowPlaying'
+import { VolumeSlider } from '@/components/VolumeSlider'
+import { useRemote } from '@/lib/useRemote'
+
+/** Tablet remote: pick a board, fire tiles, stop all, set volumes. Plays no audio itself. */
+export function RemoteApp() {
+  const { state, playback, status, send, login } = useRemote()
+  const [activeId, setActiveId] = useState<string | null>(null)
+  // Zoom is per tablet: a minimum tile width, remembered on this device.
+  const [tilePx, setTilePx] = useState(() => {
+    try {
+      return Number(localStorage.getItem('cc-remote-tile-px')) || 140
+    } catch {
+      return 140
+    }
+  })
+  const zoom = (delta: number): void => {
+    const next = Math.min(400, Math.max(80, tilePx + delta * 30))
+    setTilePx(next)
+    try {
+      localStorage.setItem('cc-remote-tile-px', String(next))
+    } catch {
+      /* private mode */
+    }
+  }
+
+  if (status === 'unauthorized') return <PasswordScreen onSubmit={login} />
+
+  if (!state) {
+    return (
+      <div className="flex h-full items-center justify-center px-4 text-center text-slate-400">
+        {status === 'closed' ? 'Can’t reach Control Center. Retrying…' : 'Connecting to Control Center…'}
+      </div>
+    )
+  }
+
+  const boards = state.boards.filter((b) => !b.hidden)
+  const board = boards.find((b) => b.id === activeId) ?? boards[0]
+  const playingCount = Object.keys(playback).length
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex flex-col gap-2 border-b border-slate-800 bg-slate-950 px-4 py-2">
+        <div className="flex items-center gap-3">
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${status === 'open' ? 'bg-emerald-400' : 'bg-red-500'}`} title={status} />
+          <select
+            value={board?.id ?? ''}
+            onChange={(e) => setActiveId(e.target.value)}
+            className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-2 text-base"
+            aria-label="Board"
+          >
+            {boards.map((b) => (
+              <option key={b.id} value={b.id}>{b.group ? `${b.group} / ${b.label}` : b.label}</option>
+            ))}
+          </select>
+          <button
+            onPointerDown={() => send({ type: 'stopAll' })}
+            className={`shrink-0 rounded-lg px-5 py-2.5 font-bold text-white ${playingCount ? 'bg-red-600' : 'bg-red-900/70'}`}
+          >
+            STOP ALL
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          <VolumeSlider label="Master" value={state.settings.masterVolume} onChange={(v) => send({ type: 'setMasterVolume', volume: v })} />
+          {board && <VolumeSlider label="Board" value={board.volume} onChange={(v) => send({ type: 'setBoardVolume', boardId: board.id, volume: v })} />}
+          <div className="ml-auto flex items-center gap-1" role="group" aria-label="Tile size">
+            <button onClick={() => zoom(-1)} className="h-8 w-8 rounded-md bg-slate-800 text-lg" aria-label="Smaller tiles">−</button>
+            <button onClick={() => zoom(1)} className="h-8 w-8 rounded-md bg-slate-800 text-lg" aria-label="Bigger tiles">+</button>
+          </div>
+        </div>
+      </header>
+      <main className="min-h-0 flex-1 overflow-y-auto p-4">
+        {board ? (
+          <BoardGrid
+            board={board}
+            tiles={state.tiles}
+            playback={playback}
+            columns={{ minTilePx: tilePx }}
+            displayDefaults={state.settings.tileDisplay}
+            onPress={(id) => send({ type: 'trigger', tileId: id })}
+          />
+        ) : (
+          <p className="p-8 text-center text-slate-400">No boards yet.</p>
+        )}
+      </main>
+      <NowPlaying
+        tiles={state.tiles}
+        playback={playback}
+        onSeek={(tileId, sec) => send({ type: 'seek', tileId, sec })}
+        onPauseResume={(tileId) => send({ type: 'pauseResume', tileId })}
+        onStop={(tileId) => send({ type: 'stopTile', tileId })}
+      />
+    </div>
+  )
+}
+
+function PasswordScreen({ onSubmit }: { onSubmit: (key: string) => void }) {
+  const [key, setKey] = useState('')
+  return (
+    <form
+      className="mx-auto flex h-full max-w-xs flex-col justify-center gap-3 px-4"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSubmit(key)
+      }}
+    >
+      <h1 className="text-lg font-semibold">Control Center</h1>
+      <label className="text-sm text-slate-400" htmlFor="pw">Password</label>
+      <input
+        id="pw"
+        type="password"
+        autoFocus
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-base"
+      />
+      <button className="rounded-md bg-sky-600 px-3 py-2 font-medium text-white">Connect</button>
+      <p className="text-xs text-slate-500">Set in Control Center under Settings → Remote.</p>
+    </form>
+  )
+}

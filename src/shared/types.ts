@@ -1,0 +1,533 @@
+// Data model shared by the main process, the desktop UI and the tablet remote.
+
+/** What a click does while the tile's sound is already playing. */
+export type SecondClick = 'restart' | 'pauseResume' | 'stop' | 'overlap' | 'fadeOut'
+
+export const SECOND_CLICK_LABELS: Record<SecondClick, string> = {
+  restart: 'Restart from the beginning',
+  pauseResume: 'Pause / resume',
+  stop: 'Stop',
+  overlap: 'Play another overlapping copy',
+  fadeOut: 'Fade out'
+}
+
+export type TileSize = '1x1' | '2x1' | '1x2' | '2x2'
+
+/**
+ * A tile runs a list of actions when it is clicked. Playing its sound file is
+ * the first kind; lighting, outlets, Spotify and FreeShow get their own action
+ * types here later, without changing how tiles or triggers work.
+ */
+/**
+ * What a click does. 'default' is a plain click: play, or the tile's
+ * second-click behaviour if it's already playing. Modifier clicks map to these.
+ */
+export type ClickMode = 'default' | 'restart' | 'stop' | 'fadeOut' | 'pauseResume' | 'overlap' | 'preview' | 'edit' | 'none'
+
+export const CLICK_MODE_LABELS: Record<ClickMode, string> = {
+  default: 'Same as a normal click',
+  restart: 'Restart from the beginning',
+  stop: 'Stop',
+  fadeOut: 'Fade out',
+  pauseResume: 'Pause / resume',
+  overlap: 'Play another overlapping copy',
+  preview: 'Preview in headphones (cue output)',
+  edit: 'Open the tile editor',
+  none: 'Nothing'
+}
+
+/** Click modes that only stop, preview or edit; they don't fire a tile's lights, outlets or Spotify. */
+export const QUIET_CLICK_MODES: ReadonlySet<ClickMode> = new Set(['stop', 'fadeOut', 'preview', 'edit', 'none'])
+
+export interface ClickSettings {
+  /** What clicking a playing sound does, for tiles set to "Default". */
+  shortSecondClick: SecondClick
+  /** Same, for sounds of LONG_SOUND_SEC or more (music beds). */
+  longSecondClick: SecondClick
+  modifiers: {
+    /** ⌘ on Mac, Ctrl on Windows. */
+    primary: ClickMode
+    shift: ClickMode
+    /** ⌥ Option on Mac, Alt on Windows. */
+    alt: ClickMode
+    /** Right-click (or Ctrl-click on Mac). */
+    right: ClickMode
+  }
+}
+
+/** Sounds this long (after trim) count as long for the click defaults. */
+export const LONG_SOUND_SEC = 30
+/** Before a file is measured, fall back to its size to guess its length. */
+const LONG_FILE_BYTES = 5 * 1024 * 1024
+
+export interface AudioAction {
+  type: 'audio'
+  /** 'default' follows Settings → Clicks (short or long sound default). */
+  secondClick: SecondClick | 'default'
+  /** 0..1, applied before the board and master volume. */
+  volume: number
+  loop: boolean
+  fadeInMs: number
+  fadeOutMs: number
+  /** Device actions fired at set times while the track plays. */
+  cues?: TimedCue[]
+  /** Auto-level this sound to the target loudness (default on). */
+  normalize?: boolean
+  /** Play only part of the file (non-destructive). Seconds in the file. */
+  trimStartSec?: number
+  /** null or absent plays to the end of the file. */
+  trimEndSec?: number | null
+  /** Fade out over this long before the trimmed end. */
+  endFadeMs?: number
+}
+
+/** The part of the file a tile plays: [start, end]; end null means the file's end. */
+export function trimOf(action: AudioAction | undefined): [number, number | null] {
+  return [Math.max(0, action?.trimStartSec ?? 0), action?.trimEndSec ?? null]
+}
+
+/** A mark on a track's timeline, e.g. "at 0:32, go red". */
+export interface TimedCue {
+  id: string
+  atSec: number
+  label: string
+  actions: DeviceAction[]
+}
+
+/** Set DMX channels (1-512) on the configured universe, optionally fading. */
+export interface DmxAction {
+  type: 'dmx'
+  channels: { channel: number; value: number }[]
+  fadeMs: number
+}
+
+/** 'state' replays a full WLED state captured from the device (used by scenes). */
+export type WledMode = 'preset' | 'color' | 'on' | 'off' | 'toggle' | 'state'
+
+export interface WledAction {
+  type: 'wled'
+  deviceId: string
+  mode: WledMode
+  preset: number
+  /** #rrggbb */
+  color: string
+  /** 0..255 */
+  brightness: number
+  /** WLED effect id; 0 is solid. */
+  effect: number
+  fadeMs: number
+  /** Captured WLED state for mode 'state'. */
+  state?: Record<string, unknown>
+}
+
+export type SwitchState = 'on' | 'off' | 'toggle'
+
+export interface OutletAction {
+  type: 'outlet'
+  deviceId: string
+  state: SwitchState
+}
+
+export type SpotifyCommand = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'volume'
+
+export interface SpotifyAction {
+  type: 'spotify'
+  command: SpotifyCommand
+  /** Track, album, playlist or artist: a spotify: URI or open.spotify.com link. Empty resumes. */
+  uri: string
+  /** 0..100, for the volume command. */
+  volume: number
+}
+
+/** Recall a saved scene; fadeMs overrides the scene's fades when set. */
+export interface SceneAction {
+  type: 'scene'
+  sceneId: string
+  fadeMs: number | null
+}
+
+/** Actions that run in the main process and talk to hardware or services. */
+export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction
+
+/** A saved lighting setup: a named list of actions, recalled together. */
+export interface Scene {
+  id: string
+  name: string
+  color: string
+  /** DMX, WLED, outlet or Spotify actions. Scenes can't contain other scenes. */
+  actions: Exclude<DeviceAction, SceneAction>[]
+}
+
+export type TileAction = AudioAction | DeviceAction
+
+export const ACTION_LABELS: Record<DeviceAction['type'], string> = {
+  scene: 'Scene',
+  dmx: 'DMX lighting',
+  wled: 'WLED',
+  outlet: 'Smart outlet',
+  spotify: 'Spotify'
+}
+
+export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
+  scene: '🎬',
+  dmx: '💡',
+  wled: '🌈',
+  outlet: '🔌',
+  spotify: '🟢'
+}
+
+export interface WledDevice {
+  id: string
+  name: string
+  host: string
+}
+
+export type OutletKind = 'shelly-gen1' | 'shelly-gen2' | 'tasmota' | 'kasa' | 'sonoff-diy'
+
+export const OUTLET_KIND_LABELS: Record<OutletKind, string> = {
+  'shelly-gen1': 'Shelly (Gen 1)',
+  'shelly-gen2': 'Shelly (Plus / Pro / Gen 2+)',
+  tasmota: 'Tasmota',
+  kasa: 'TP-Link Kasa',
+  'sonoff-diy': 'Sonoff (DIY / LAN mode)'
+}
+
+export interface OutletDevice {
+  id: string
+  name: string
+  host: string
+  kind: OutletKind
+  /** Relay index on multi-relay devices; 0 for single outlets. */
+  channel: number
+}
+
+export interface IntegrationSettings {
+  dmx: {
+    enabled: boolean
+    protocol: 'artnet' | 'sacn'
+    /** Art-Net: target IP or broadcast address. sACN: blank for multicast. */
+    host: string
+    universe: number
+  }
+  wled: WledDevice[]
+  outlets: OutletDevice[]
+  /** Streams analysis of the playing audio to WLED's audio-reactive effects. */
+  soundSync: {
+    enabled: boolean
+    /** '' sends to WLED's multicast group 239.0.0.1; or a single device IP. */
+    host: string
+    port: number
+    /** Multiplies levels before sending, for quiet or loud mixes. */
+    gain: number
+  }
+  spotify: {
+    /** From the user's own app at developer.spotify.com. */
+    clientId: string
+    /** Spotify Connect device to play on; '' uses whichever is active. */
+    deviceId: string
+  }
+}
+
+export const SPOTIFY_REDIRECT_URI = 'http://127.0.0.1:8974/callback'
+
+/**
+ * Settings for one sound file. Stored apart from the audio itself and matched
+ * to files by path first, then by content fingerprint, so a renamed or moved
+ * file keeps its settings.
+ */
+export interface Tile {
+  id: string
+  /** Path relative to the library folder, using forward slashes. '' for custom tiles. */
+  path: string
+  /**
+   * Set only on custom tiles: tiles made in the app, with no sound file, that
+   * run device actions (e.g. "Blackout"). File tiles take their board from their folder.
+   */
+  boardId?: string
+  fingerprint: string
+  size: number
+  mtimeMs: number
+  /** True while the file is not on disk. The tile is kept so it can reattach. */
+  missing: boolean
+  title: string
+  emoji: string
+  /** File name inside the app's image store. */
+  image: string | null
+  color: string
+  tileSize: TileSize
+  /** Where a looked-up image came from (title, creator, license, link). */
+  imageCredit?: string
+  /** USB MIDI pad, key or button that fires this tile. */
+  midi?: MidiBinding
+  /** What the tile shows; absent uses Settings → Appearance. */
+  display?: TileDisplay
+  /** e.g. "KeyA", "Shift+Digit1", "F5". */
+  hotkey: string | null
+  actions: TileAction[]
+  /** Measured loudness, valid while mtimeMs matches the file's. */
+  loudness?: TileLoudness
+}
+
+export interface TileLoudness {
+  /** Integrated loudness in LUFS; null for silence. */
+  lufs: number | null
+  /** Sample peak in dBFS; null for silence. */
+  peakDb: number | null
+  mtimeMs: number
+  /** The trimmed part that was measured. */
+  trim?: [number, number | null]
+  /** Length of the whole file. */
+  durationSec?: number
+  /** Set when the file couldn't be measured (too large, can't decode). */
+  error?: string
+}
+
+/** Seconds the tile plays (after trim), once the file has been measured. */
+export function playLengthSec(tile: Tile): number | null {
+  const audio = tile.actions.find((a): a is AudioAction => a.type === 'audio')
+  const d = tile.loudness?.durationSec
+  if (!audio || d === undefined || tile.loudness?.mtimeMs !== tile.mtimeMs) return null
+  const [start, end] = trimOf(audio)
+  return Math.max(0, Math.min(end ?? d, d) - start)
+}
+
+export function isLongSound(tile: Tile): boolean {
+  const len = playLengthSec(tile)
+  return len === null ? tile.size > LONG_FILE_BYTES : len >= LONG_SOUND_SEC
+}
+
+/** The second-click behaviour that applies to a tile, resolving "Default". */
+export function effectiveSecondClick(tile: Tile, clicks: ClickSettings): SecondClick {
+  const audio = tile.actions.find((a): a is AudioAction => a.type === 'audio')
+  const own = audio?.secondClick ?? 'default'
+  if (own !== 'default') return own
+  return isLongSound(tile) ? clicks.longSecondClick : clicks.shortSecondClick
+}
+
+/** Most a quiet clip is boosted, so noise and hiss aren't pulled up too far. */
+export const MAX_LEVEL_BOOST_DB = 12
+/** Boosts stop where the loudest sample would reach this. */
+export const PEAK_CEILING_DB = -1
+
+/**
+ * Gain in dB that brings a tile to the target loudness. Cuts are unlimited;
+ * boosts are limited by the peak ceiling and MAX_LEVEL_BOOST_DB.
+ * Returns null when auto-level doesn't apply.
+ */
+export function levelGainDb(tile: Tile, targetLufs: number): { db: number; limited: boolean } | null {
+  const audio = tile.actions.find((a): a is AudioAction => a.type === 'audio')
+  const l = tile.loudness
+  if (!audio || audio.normalize === false || !l || l.mtimeMs !== tile.mtimeMs || l.lufs === null) return null
+  const wanted = targetLufs - l.lufs
+  if (wanted <= 0) return { db: wanted, limited: false }
+  const headroom = l.peakDb === null ? MAX_LEVEL_BOOST_DB : Math.max(0, PEAK_CEILING_DB - l.peakDb)
+  const db = Math.min(wanted, headroom, MAX_LEVEL_BOOST_DB)
+  return { db, limited: db < wanted }
+}
+
+/**
+ * A board is a folder in the library that holds sound files. Its id is the
+ * folder path relative to the library ('' is the library root).
+ */
+export interface BoardSettings {
+  name: string | null
+  tags: string[]
+  /** Tile ids in display order. Tiles not listed are appended by title. */
+  order: string[]
+  volume: number
+  columns: number
+  /** Made in the app, so it is shown even with no tiles. */
+  created?: boolean
+  /** Left out of the sidebar and the tablet's board list. Its tiles still answer hotkeys and MIDI. */
+  hidden?: boolean
+}
+
+export interface Board extends BoardSettings {
+  id: string
+  /** Display name: settings name, else the folder's own name. */
+  label: string
+  /** Parent folder path, used to group boards in the sidebar. */
+  group: string
+  tileIds: string[]
+}
+
+export interface AppSettings {
+  libraryPath: string | null
+  /** '' means the system default output. */
+  mainDeviceId: string
+  cueDeviceId: string
+  masterVolume: number
+  cueVolume: number
+  stopAllFadeMs: number
+  /** Auto-level every sound to the same average loudness. */
+  normalize: { enabled: boolean; targetLufs: number }
+  clicks: ClickSettings
+  theme: ThemeSettings
+  tileDisplay: TileDisplay
+  midi: MidiSettings
+  remote: { enabled: boolean; port: number; password: string }
+  integrations: IntegrationSettings
+}
+
+export interface AppState {
+  settings: AppSettings
+  boards: Board[]
+  tiles: Record<string, Tile>
+  /** Addresses a tablet on the same network can open. */
+  remoteUrls: string[]
+  spotify: { connected: boolean; user: string | null }
+  scenes: Scene[]
+}
+
+/** One frame of audio analysis, in the units WLED's sound sync expects. */
+export interface SoundFrame {
+  /** 0..255 */
+  sampleRaw: number
+  /** 0..255, smoothed */
+  sampleSmth: number
+  /** A beat was detected since the last frame. */
+  peak: boolean
+  /** 16 frequency bands, 0..254 each. */
+  fft: number[]
+  magnitude: number
+  /** Dominant frequency in Hz. */
+  majorPeakHz: number
+}
+
+export interface TilePlayback {
+  voices: number
+  paused: boolean
+  /** 0..1 through the (trimmed) part the tile plays. */
+  progress: number
+  /** Length of the part the tile plays. */
+  durationSec: number
+  /** Position in the file, seconds. */
+  positionSec: number
+}
+
+export type PlaybackState = Record<string, TilePlayback>
+
+/** Commands that can come from the tablet, Companion or another client. */
+export type RemoteCommand =
+  | { type: 'trigger'; tileId: string }
+  | { type: 'stopAll'; hard?: boolean }
+  /** Now-playing controls: jump to a point in the file, pause or resume, stop. */
+  | { type: 'seek'; tileId: string; sec: number }
+  | { type: 'pauseResume'; tileId: string }
+  | { type: 'stopTile'; tileId: string }
+
+/** WebSocket messages, server to client. */
+export type ServerMessage =
+  | { type: 'state'; state: AppState }
+  | { type: 'playback'; playback: PlaybackState }
+
+/** WebSocket messages, client to server. */
+export type ClientMessage =
+  | RemoteCommand
+  | { type: 'setMasterVolume'; volume: number }
+  | { type: 'setBoardVolume'; boardId: string; volume: number }
+
+export const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.ogg', '.oga', '.m4a', '.aac', '.flac', '.opus', '.webm']
+
+/** A freely licensed image found online (Wikimedia Commons). */
+export interface ImageResult {
+  id: string
+  title: string
+  imageUrl: string
+  thumbUrl: string
+  pageUrl: string
+  license: string
+  author: string
+}
+
+/** A MIDI control, learned by pressing it. */
+export interface MidiBinding {
+  kind: 'note' | 'cc'
+  /** 0-15 (shown as 1-16). */
+  channel: number
+  /** Note number or controller number, 0-127. */
+  number: number
+  /** Input device name; null matches any device. */
+  device: string | null
+}
+
+export interface MidiSettings {
+  enabled: boolean
+  /** Light pads on the controller while their tile plays (note on/off back to it). */
+  feedback: boolean
+  stopAll: MidiBinding | null
+  /** Faders or knobs (CC) for volumes. */
+  masterVolume: MidiBinding | null
+  cueVolume: MidiBinding | null
+}
+
+export function sameMidiControl(a: MidiBinding, b: MidiBinding): boolean {
+  return a.kind === b.kind && a.channel === b.channel && a.number === b.number && (a.device === null || b.device === null || a.device === b.device)
+}
+
+/** Which parts of a tile are visible. Any combination works. */
+export interface TileDisplay {
+  image: boolean
+  emoji: boolean
+  /** The tile's name (editable; starts as the file name). */
+  title: boolean
+  /** The sound file's name. */
+  fileName: boolean
+}
+
+export const DEFAULT_TILE_DISPLAY: TileDisplay = { image: true, emoji: true, title: true, fileName: false }
+
+export interface ThemeSettings {
+  /** #rrggbb page background; panels and text are derived from it. */
+  background: string
+  /** #rrggbb accent for buttons, sliders and highlights. */
+  accent: string
+}
+
+export const THEME_PRESETS: { name: string; theme: ThemeSettings }[] = [
+  { name: 'Midnight', theme: { background: '#0b0f17', accent: '#38bdf8' } },
+  { name: 'Charcoal', theme: { background: '#161616', accent: '#f59e0b' } },
+  { name: 'Navy', theme: { background: '#0a1631', accent: '#60a5fa' } },
+  { name: 'Forest', theme: { background: '#0c1a12', accent: '#34d399' } },
+  { name: 'Grape', theme: { background: '#150d24', accent: '#c084fc' } },
+  { name: 'Light', theme: { background: '#f4f6fa', accent: '#2563eb' } }
+]
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  libraryPath: null,
+  mainDeviceId: '',
+  cueDeviceId: '',
+  masterVolume: 1,
+  cueVolume: 0.8,
+  stopAllFadeMs: 400,
+  normalize: { enabled: true, targetLufs: -16 },
+  theme: { background: '#0b0f17', accent: '#38bdf8' },
+  tileDisplay: DEFAULT_TILE_DISPLAY,
+  midi: { enabled: true, feedback: true, stopAll: null, masterVolume: null, cueVolume: null },
+  clicks: {
+    shortSecondClick: 'restart',
+    longSecondClick: 'fadeOut',
+    modifiers: { primary: 'stop', shift: 'fadeOut', alt: 'preview', right: 'preview' }
+  },
+  remote: { enabled: true, port: 7420, password: '123' },
+  integrations: {
+    dmx: { enabled: false, protocol: 'artnet', host: '', universe: 0 },
+    wled: [],
+    outlets: [],
+    soundSync: { enabled: false, host: '', port: 11988, gain: 1 },
+    spotify: { clientId: '', deviceId: '' }
+  }
+}
+
+export const DEFAULT_BOARD: BoardSettings = {
+  name: null,
+  tags: [],
+  order: [],
+  volume: 1,
+  columns: 6
+}
+
+export const TILE_COLORS = [
+  '#334155', '#b91c1c', '#c2410c', '#a16207', '#4d7c0f',
+  '#047857', '#0e7490', '#1d4ed8', '#6d28d9', '#a21caf', '#be185d'
+]
