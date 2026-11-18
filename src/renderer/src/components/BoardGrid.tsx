@@ -24,11 +24,13 @@ interface Props {
   selectedId?: string | null
   onPress: (tileId: string, e: React.PointerEvent) => void
   onReorder?: (order: string[]) => void
+  /** MIDI mapping mode: label each tile with its pad, and mark the one waiting. */
+  midiMapping?: { labelFor: (tile: Tile) => string; armedId: string | null }
   /** Edit mode: a picture dragged in from a browser or the desktop, dropped on a tile. */
   onDropImage?: (tileId: string, dt: DataTransfer) => void
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage, midiMapping }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -78,6 +80,8 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               display={tiles[id].display ?? displayDefaults}
               highlight={highlight}
               tileStyle={tileStyle}
+              midiBadge={midiMapping ? midiMapping.labelFor(tiles[id]) : undefined}
+              armed={midiMapping?.armedId === id}
               cellPx={cellPx}
               playback={playback[id]}
               cuePlaying={!!cuePlayback?.[id]}

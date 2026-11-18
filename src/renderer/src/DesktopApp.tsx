@@ -11,7 +11,7 @@ import { clickModeFor } from '@/lib/clicks'
 import { comboFromEvent, isTypingTarget } from '@/lib/hotkeys'
 import { imageFrom, type IncomingImage } from '@/lib/imageDrop'
 import { useDesktop } from '@/lib/useDesktop'
-import { useMidi } from '@/lib/useMidi'
+import { shortMidi, useMidi } from '@/lib/useMidi'
 
 const MIN_COLUMNS = 2
 const MAX_COLUMNS = 16
@@ -45,7 +45,21 @@ export function DesktopApp() {
     })
   }, [])
   const recording = useRef(false)
-  const midi = useMidi({ api, state, playback, trigger, stopAll })
+  // MIDI mapping mode: click a tile, press a pad, repeat.
+  const [mapping, setMapping] = useState(false)
+  const [autoAdvance, setAutoAdvance] = useState(false)
+  const autoAdvanceRef = useRef(autoAdvance)
+  autoAdvanceRef.current = autoAdvance
+  const boardRef = useRef<Board | undefined>(undefined)
+  const learnRef = useRef<(t: { kind: 'tile'; tileId: string } | null) => void>(() => {})
+  const onTileLearned = useCallback((tileId: string) => {
+    if (!autoAdvanceRef.current) return
+    const ids = boardRef.current?.tileIds ?? []
+    const next = ids[ids.indexOf(tileId) + 1]
+    if (next) learnRef.current({ kind: 'tile', tileId: next })
+  }, [])
+  const midi = useMidi({ api, state, playback, trigger, stopAll, onTileLearned })
+  learnRef.current = midi.learn
   const [imageBusy, setImageBusy] = useState<string | null>(null)
 
   /** Put a dropped or pasted picture on a tile. */
@@ -78,6 +92,7 @@ export function DesktopApp() {
 
   const boards = state?.boards ?? []
   const board: Board | undefined = boards.find((b) => b.id === activeId) ?? boards.find((b) => !b.hidden) ?? boards[0]
+  boardRef.current = board
   const selected: Tile | undefined = selectedId ? state?.tiles[selectedId] : undefined
 
   // Zoom: fewer columns = bigger tiles. Stored per board.
@@ -132,6 +147,10 @@ export function DesktopApp() {
   const onPress = useCallback(
     (tileId: string, e: React.PointerEvent) => {
       if (editing) return setSelectedId(tileId)
+      if (mapping) {
+        const armed = midi.learning?.kind === 'tile' && midi.learning.tileId === tileId
+        return midi.learn(armed ? null : { kind: 'tile', tileId })
+      }
       if (!state) return
       const mode = clickModeFor(e, state.settings.clicks)
       if (mode === 'edit') {
@@ -140,7 +159,7 @@ export function DesktopApp() {
       }
       trigger(tileId, mode)
     },
-    [editing, trigger, state]
+    [editing, trigger, state, mapping, midi]
   )
 
   const loadEffects = useCallback(async (deviceId: string) => (await api.wledEffects(deviceId)).effects ?? null, [api])
@@ -195,8 +214,23 @@ export function DesktopApp() {
         <div className="flex shrink-0 items-center gap-2">
           <button
             onClick={() => {
+              setMapping((m) => !m)
+              setEditing(false)
+              midi.learn(null)
+            }}
+            className={`h-8 w-9 rounded-md text-base ${mapping ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            title="Map MIDI pads to tiles"
+            aria-label="Map MIDI pads to tiles"
+            aria-pressed={mapping}
+          >
+            🎹
+          </button>
+          <button
+            onClick={() => {
               setEditing((x) => !x)
               setSelectedId(null)
+              setMapping(false)
+              midi.learn(null)
             }}
             className={`w-28 rounded-md py-1.5 text-center text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
           >
@@ -238,6 +272,45 @@ export function DesktopApp() {
             <EmptyLibrary path={state.settings.libraryPath} onOpen={() => void api.reveal()} />
           ) : (
             <>
+              {mapping && (
+                <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-sky-700 bg-slate-900 px-4 py-3 text-sm">
+                  <span className="font-semibold text-slate-100">🎹 MIDI mapping</span>
+                  {midi.devices.length ? (
+                    <span className="text-slate-300">
+                      {midi.learning?.kind === 'tile'
+                        ? `Press a pad or key for “${state.tiles[midi.learning.tileId]?.title ?? ''}”.`
+                        : 'Click a tile, then press a pad or key on your controller.'}
+                    </span>
+                  ) : (
+                    <span className="text-amber-400">No MIDI controller connected. Plug one in, or turn on MIDI in Settings → MIDI.</span>
+                  )}
+                  <label className="flex items-center gap-2 text-slate-300" title="After each pad, move to the next tile on this board automatically">
+                    <input type="checkbox" checked={autoAdvance} onChange={(e) => setAutoAdvance(e.target.checked)} className="accent-sky-400" />
+                    Auto-advance to the next tile
+                  </label>
+                  {midi.learning?.kind === 'tile' && state.tiles[midi.learning.tileId]?.midi && (
+                    <button
+                      onClick={() => {
+                        const id = midi.learning?.kind === 'tile' ? midi.learning.tileId : null
+                        if (id) void api.updateTile(id, { midi: undefined })
+                        midi.learn(null)
+                      }}
+                      className="rounded-md px-3 py-1 text-slate-300 hover:bg-slate-800"
+                    >
+                      Clear this tile’s pad
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setMapping(false)
+                      midi.learn(null)
+                    }}
+                    className="ml-auto rounded-md bg-sky-600 px-4 py-1 font-medium text-white hover:bg-sky-500"
+                  >
+                    Done
+                  </button>
+                </div>
+              )}
               {editing && (
                 <BoardSettingsBar
                   board={board}
@@ -272,6 +345,14 @@ export function DesktopApp() {
                 selectedId={selectedId}
                 onPress={onPress}
                 onReorder={(order) => void api.updateBoard(board.id, { order })}
+                midiMapping={
+                  mapping
+                    ? {
+                        labelFor: (t) => (t.midi ? shortMidi(t.midi) : ''),
+                        armedId: midi.learning?.kind === 'tile' ? midi.learning.tileId : null
+                      }
+                    : undefined
+                }
                 onDropImage={(tileId, dt) => {
                   setSelectedId(tileId)
                   void imageFrom(dt).then((img) => applyImage(tileId, img))

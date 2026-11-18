@@ -22,6 +22,8 @@ interface Options {
   playback: PlaybackState
   trigger: (tileId: string) => void
   stopAll: () => void
+  /** Called after a tile is given a pad or key (mapping mode uses it to move on). */
+  onTileLearned?: (tileId: string) => void
 }
 
 /**
@@ -29,13 +31,18 @@ interface Options {
  * modules, on Mac and Windows). Notes and CC buttons fire tiles and Stop All;
  * CC faders set volumes. With feedback on, pads light while their tile plays.
  */
-export function useMidi({ api, state, playback, trigger, stopAll }: Options) {
+/** Short label for a tile badge: "C1 · 36" or "CC 21". */
+export function shortMidi(b: MidiBinding): string {
+  return b.kind === 'note' ? `${NOTE_NAMES[b.number % 12]}${Math.floor(b.number / 12) - 1} · ${b.number}` : `CC ${b.number}`
+}
+
+export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned }: Options) {
   const [access, setAccess] = useState<MIDIAccess | null>(null)
   const [devices, setDevices] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [learning, setLearning] = useState<MidiLearnTarget | null>(null)
-  const latest = useRef({ state, trigger, stopAll, learning, api })
-  latest.current = { state, trigger, stopAll, learning, api }
+  const latest = useRef({ state, trigger, stopAll, learning, api, onTileLearned })
+  latest.current = { state, trigger, stopAll, learning, api, onTileLearned }
   const ccValues = useRef(new Map<string, number>())
 
   const enabled = state?.settings.midi.enabled ?? false
@@ -75,14 +82,23 @@ export function useMidi({ api, state, playback, trigger, stopAll }: Options) {
       const isCC = status === 0xb0
       if (!isNoteOn && !isCC) return
       const binding: MidiBinding = { kind: isCC ? 'cc' : 'note', channel, number, device }
-      const { state: st, trigger: fire, stopAll: stop, learning: learn, api: a } = latest.current
+      const { state: st, trigger: fire, stopAll: stop, learning: learn, api: a, onTileLearned: learned } = latest.current
       if (!st) return
 
       if (learn) {
         // Volumes need a fader or knob (CC); everything else takes a note or a CC button.
         if ((learn.kind === 'masterVolume' || learn.kind === 'cueVolume') && !isCC) return
-        if (learn.kind === 'tile') void a.updateTile(learn.tileId, { midi: binding })
-        else void a.updateSettings({ midi: { ...st.settings.midi, [learn.kind]: binding } })
+        if (learn.kind === 'tile') {
+          // One pad, one tile: giving a pad to this tile takes it off any other.
+          for (const other of Object.values(st.tiles)) {
+            if (other.id !== learn.tileId && other.midi && sameMidiControl(other.midi, binding)) void a.updateTile(other.id, { midi: undefined })
+          }
+          void a.updateTile(learn.tileId, { midi: binding })
+          setLearning(null)
+          learned?.(learn.tileId)
+          return
+        }
+        void a.updateSettings({ midi: { ...st.settings.midi, [learn.kind]: binding } })
         setLearning(null)
         return
       }

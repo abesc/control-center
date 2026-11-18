@@ -22,6 +22,10 @@ interface Props {
   selected?: boolean
   editing?: boolean
   onPress: (e: React.PointerEvent) => void
+  /** MIDI mapping mode: the pad this tile answers to ('' = none yet). Undefined hides the badge. */
+  midiBadge?: string
+  /** MIDI mapping mode: this tile is waiting for a pad press. */
+  armed?: boolean
   dragProps?: React.HTMLAttributes<HTMLButtonElement> & { draggable?: boolean }
 }
 
@@ -30,7 +34,26 @@ export function fileNameOf(tile: Tile): string {
 }
 
 export function TileButton(props: Props) {
-  return props.tileStyle === 'minimal' ? <MinimalTile {...props} /> : <ColorfulTile {...props} />
+  const tile = props.tileStyle === 'minimal' ? <MinimalTile {...props} /> : <ColorfulTile {...props} />
+  if (props.midiBadge === undefined) return tile
+  // Mapping mode: wrap the tile so the badge and "waiting" ring sit on top of either style.
+  return (
+    <div className={`relative min-h-0 ${SPAN[props.tile.tileSize]} ${props.armed ? 'animate-pulse' : ''}`}>
+      <div className="flex h-full [&>button]:h-full [&>button]:w-full">{tile}</div>
+      <span
+        className={`pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full shadow-lg ${
+          props.armed
+            ? 'bg-sky-500 px-3 py-1 text-xs font-bold text-white'
+            : props.midiBadge
+              ? 'bg-emerald-600 px-3 py-1 text-xs font-bold text-white'
+              : 'bg-black/55 px-2 py-0.5 text-[10px] text-slate-300/80'
+        }`}
+      >
+        {props.armed ? 'Press a pad…' : props.midiBadge ? `🎹 ${props.midiBadge}` : 'No pad'}
+      </span>
+      {props.armed && <span className="pointer-events-none absolute inset-0 rounded-xl ring-4 ring-sky-400" />}
+    </div>
+  )
 }
 
 function ColorfulTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
