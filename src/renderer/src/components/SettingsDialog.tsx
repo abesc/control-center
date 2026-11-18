@@ -19,6 +19,7 @@ import {
 import type { DesktopApi, SpotifyDeviceInfo } from '../../../preload/api'
 import { field, label } from './ActionEditor'
 import { NumberInput, TextInput } from './Field'
+import { VolumeSlider } from './VolumeSlider'
 import { MODIFIER_LABELS } from '@/lib/clicks'
 import { describeMidi, type MidiLearnTarget } from '@/lib/useMidi'
 
@@ -136,6 +137,7 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
       <section>
         <span className={label}>Cue output (headphones)</span>
         {deviceSelect(settings.cueDeviceId, (id) => void api.updateSettings({ cueDeviceId: id }))}
+        <VolumeSlider label="Volume" value={settings.cueVolume} onChange={(v) => void api.updateSettings({ cueVolume: v })} className="mt-2" />
         <p className={hint}>Previews play here without reaching the room: right-click a tile (set in the Clicks tab).</p>
       </section>
       <section>

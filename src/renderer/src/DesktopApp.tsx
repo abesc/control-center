@@ -157,40 +157,52 @@ export function DesktopApp() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-800 bg-slate-950 px-4 py-2">
+      {/* One row that never wraps: fixed left, controls that drop out on narrow windows, fixed right. */}
+      <header className="flex h-12 shrink-0 flex-nowrap items-center gap-4 border-b border-slate-800 bg-slate-950 px-4">
         <button
           onClick={toggleSidebar}
-          className={`-ml-1 h-7 w-7 rounded-md text-base hover:bg-slate-800 ${sidebarOpen ? 'text-slate-300' : 'bg-slate-800 text-slate-100'}`}
+          className={`-ml-1 h-7 w-7 shrink-0 rounded-md text-base hover:bg-slate-800 ${sidebarOpen ? 'text-slate-300' : 'bg-slate-800 text-slate-100'}`}
           title={sidebarOpen ? 'Hide the board list (⌘\\)' : 'Show the board list (⌘\\)'}
           aria-label={sidebarOpen ? 'Hide the board list' : 'Show the board list'}
           aria-expanded={sidebarOpen}
         >
           ☰
         </button>
-        <h1 className="mr-2 text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
-        {!sidebarOpen && board && <span className="-ml-1 text-sm text-slate-400">· {board.label}</span>}
-        {board && (
-          <VolumeSlider label={board.label.slice(0, 8)} value={board.volume} onChange={(v) => void api.updateBoard(board.id, { volume: v })} />
-        )}
-        <VolumeSlider label="Master" value={state.settings.masterVolume} onChange={(v) => void api.updateSettings({ masterVolume: v })} />
-        <VolumeSlider label="🎧 Cue" value={state.settings.cueVolume} onChange={(v) => void api.updateSettings({ cueVolume: v })} />
-        {board && (
-          <div className="flex items-center gap-1" role="group" aria-label="Tile size">
-            <button onClick={() => zoom(-1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Smaller tiles (⌘−)" aria-label="Smaller tiles">−</button>
-            <button onClick={() => zoom(1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Bigger tiles (⌘+)" aria-label="Bigger tiles">+</button>
+        <h1 className="shrink-0 whitespace-nowrap text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
+
+        <div className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
+          {board && (
+            <VolumeSlider
+              label={board.label.slice(0, 8)}
+              value={board.volume}
+              onChange={(v) => void api.updateBoard(board.id, { volume: v })}
+              className="shrink-0"
+            />
+          )}
+          <VolumeSlider label="Master" value={state.settings.masterVolume} onChange={(v) => void api.updateSettings({ masterVolume: v })} className="shrink-0" />
+          {/* Shown only on wide windows; on narrower ones it's in Settings → General. */}
+          <div className="hidden shrink-0 2xl:block">
+            <VolumeSlider label="🎧 Cue" value={state.settings.cueVolume} onChange={(v) => void api.updateSettings({ cueVolume: v })} />
           </div>
-        )}
-        <div className="ml-auto flex items-center gap-2">
+          {board && (
+            <div className="hidden shrink-0 items-center gap-1 xl:flex" role="group" aria-label="Tile size">
+              <button onClick={() => zoom(-1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Smaller tiles (⌘−)" aria-label="Smaller tiles">−</button>
+              <button onClick={() => zoom(1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Bigger tiles (⌘+)" aria-label="Bigger tiles">+</button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
           <button
             onClick={() => {
               setEditing((x) => !x)
               setSelectedId(null)
             }}
-            className={`rounded-md px-3 py-1.5 text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            className={`w-28 rounded-md py-1.5 text-center text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
           >
             {editing ? 'Done editing' : 'Edit'}
           </button>
-          <button onClick={() => setScenesOpen(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
+          <button onClick={() => setScenesOpen(true)} className="whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
             🎬 Scenes
           </button>
           <button onClick={() => setSettingsOpen(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
@@ -199,9 +211,9 @@ export function DesktopApp() {
           <button
             onClick={(e) => stopAll(e.shiftKey)}
             title="Esc fades out everything. Shift+Esc (or shift-click) cuts immediately."
-            className={`rounded-md px-4 py-1.5 text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
+            className={`w-36 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
           >
-            STOP ALL {playingCount > 0 && `(${playingCount})`}
+            STOP ALL{playingCount > 0 && ` (${playingCount})`}
           </button>
         </div>
       </header>
@@ -219,7 +231,7 @@ export function DesktopApp() {
           />
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto p-4" onWheel={onWheel}>
+        <main className="min-w-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]" onWheel={onWheel}>
           {!state.settings.libraryPath ? (
             <Welcome onChoose={() => void api.chooseLibrary()} />
           ) : !board ? (
