@@ -61,6 +61,7 @@ export function mergeSettings(base: AppSettings, raw?: Partial<AppSettings>): Ap
     remote: { ...base.remote, ...raw?.remote },
     integrations: mergeIntegrations(base.integrations, raw?.integrations),
     normalize: { ...base.normalize, ...raw?.normalize },
+    mono: { ...base.mono, ...raw?.mono },
     clicks: { ...base.clicks, ...raw?.clicks, modifiers: { ...base.clicks.modifiers, ...raw?.clicks?.modifiers } },
     theme: { ...base.theme, ...raw?.theme },
     tileDisplay: { ...base.tileDisplay, ...raw?.tileDisplay },

@@ -49,6 +49,11 @@ export function useDesktop() {
     void engine.preload(Object.values(state.tiles))
   }, [engine, state])
 
+  const monoMain = !!state?.settings.mono.main
+  const monoCue = !!state?.settings.mono.cue
+  useEffect(() => engine.setMono('main', monoMain), [engine, monoMain])
+  useEffect(() => engine.setMono('cue', monoCue), [engine, monoCue])
+
   const mainDevice = state?.settings.mainDeviceId
   const cueDevice = state?.settings.cueDeviceId
   useEffect(() => {

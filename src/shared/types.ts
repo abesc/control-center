@@ -363,6 +363,8 @@ export interface AppSettings {
   masterVolume: number
   cueVolume: number
   stopAllFadeMs: number
+  /** Combine left and right into one channel, sent to both speakers. Files are untouched. */
+  mono: { main: boolean; cue: boolean }
   /** Auto-level every sound to the same average loudness. */
   normalize: { enabled: boolean; targetLufs: number }
   clicks: ClickSettings
@@ -534,6 +536,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   masterVolume: 1,
   cueVolume: 0.8,
   stopAllFadeMs: 400,
+  mono: { main: false, cue: false },
   normalize: { enabled: true, targetLufs: -16 },
   theme: { background: '#0b0f17', accent: '#38bdf8' },
   tileDisplay: DEFAULT_TILE_DISPLAY,

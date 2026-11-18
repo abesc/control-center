@@ -439,6 +439,17 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Mono: the master gain mixes its input down to one channel ((L+R)/2), and
+   * the device output copies it to both speakers. Nothing is changed on disk.
+   */
+  setMono(output: Output, on: boolean): void {
+    const m = this.buses[output].master
+    m.channelCount = on ? 1 : 2
+    m.channelCountMode = on ? 'explicit' : 'max'
+    m.channelInterpretation = 'speakers'
+  }
+
   setOutputVolume(output: Output, v: number): void {
     ramp(this.buses[output].master.gain, this.buses[output].ctx, v, 50)
   }

@@ -139,11 +139,30 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
       <section>
         <span className={label}>Main output (the room)</span>
         {deviceSelect(settings.mainDeviceId, (id) => void api.updateSettings({ mainDeviceId: id }))}
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={settings.mono.main}
+            onChange={(e) => void api.updateSettings({ mono: { ...settings.mono, main: e.target.checked } })}
+            className="accent-sky-400"
+          />
+          Mono: combine left and right
+        </label>
+        <p className={hint}>For a single speaker or a mono PA, so nothing panned to one side gets lost. Your files aren't changed.</p>
       </section>
       <section>
         <span className={label}>Cue output (headphones)</span>
         {deviceSelect(settings.cueDeviceId, (id) => void api.updateSettings({ cueDeviceId: id }))}
         <VolumeSlider label="Volume" value={settings.cueVolume} onChange={(v) => void api.updateSettings({ cueVolume: v })} className="mt-2" />
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={settings.mono.cue}
+            onChange={(e) => void api.updateSettings({ mono: { ...settings.mono, cue: e.target.checked } })}
+            className="accent-sky-400"
+          />
+          Mono
+        </label>
         <p className={hint}>Previews play here without reaching the room: right-click a tile (set in the Clicks tab).</p>
       </section>
       <section>
