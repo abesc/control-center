@@ -80,6 +80,7 @@ export function RemoteApp() {
             columns={{ minTilePx: tilePx }}
             displayDefaults={state.settings.tileDisplay}
             highlight={state.settings.playingHighlight}
+            tileStyle={state.settings.tileStyle}
             onPress={(id) => send({ type: 'trigger', tileId: id })}
           />
         ) : (

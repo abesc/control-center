@@ -6,7 +6,7 @@ const MAX_MEASURE_BYTES = 60 * 1024 * 1024
 
 let worker: Worker | null = null
 let nextId = 0
-const pending = new Map<number, (r: { lufs: number | null; peakDb: number | null }) => void>()
+const pending = new Map<number, (r: { lufs: number | null; peakDb: number | null; peaks: number[] }) => void>()
 
 function getWorker(): Worker {
   if (!worker) {
@@ -29,7 +29,7 @@ export function needsMeasuring(tile: Tile): boolean {
   const l = tile.loudness
   if (!l || l.mtimeMs !== tile.mtimeMs) return true
   // Measured by an older version that didn't record the length.
-  if (l.durationSec === undefined && !l.error) return true
+  if ((l.durationSec === undefined || l.peaks === undefined) && !l.error) return true
   const [s, e] = tileTrim(tile)
   const [ms, me] = l.trim ?? [0, null]
   return Math.abs(s - ms) > 0.001 || e !== me
@@ -49,11 +49,11 @@ export async function measureTile(engine: AudioEngine, tile: Tile): Promise<Tile
     const to = trim[1] === null ? buffer.length : Math.min(buffer.length, Math.round(trim[1] * buffer.sampleRate))
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c).slice(from, Math.max(from, to)))
     const id = nextId++
-    const result = await new Promise<{ lufs: number | null; peakDb: number | null }>((resolve) => {
+    const result = await new Promise<{ lufs: number | null; peakDb: number | null; peaks: number[] }>((resolve) => {
       pending.set(id, resolve)
       getWorker().postMessage({ id, channels, sampleRate: buffer.sampleRate }, channels.map((c) => c.buffer))
     })
-    return { lufs: result.lufs, peakDb: result.peakDb, mtimeMs: tile.mtimeMs, trim, durationSec: buffer.duration }
+    return { lufs: result.lufs, peakDb: result.peakDb, peaks: result.peaks, mtimeMs: tile.mtimeMs, trim, durationSec: buffer.duration }
   } catch (err) {
     return { lufs: null, peakDb: null, mtimeMs: tile.mtimeMs, trim, error: String(err) }
   }

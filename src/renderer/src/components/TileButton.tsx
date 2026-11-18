@@ -1,4 +1,4 @@
-import { ACTION_ICONS, type PlayingHighlight, type Tile, type TileDisplay, type TilePlayback, highlightShadow } from '@shared/types'
+import { ACTION_ICONS, type PlayingHighlight, type Tile, type TileDisplay, type TilePlayback, highlightShadow, playLengthSec } from '@shared/types'
 import { formatHotkey } from '@/lib/hotkeys'
 import { imageUrl } from '@/lib/media'
 
@@ -13,6 +13,8 @@ interface Props {
   tile: Tile
   display: TileDisplay
   highlight: PlayingHighlight
+  /** 'minimal': one surface color, waveform, title top-left. Only the drawing differs. */
+  tileStyle?: 'colorful' | 'minimal'
   /** Width of one grid cell, so text and emoji scale with zoom. */
   cellPx: number
   playback?: TilePlayback
@@ -27,7 +29,11 @@ export function fileNameOf(tile: Tile): string {
   return tile.path ? (tile.path.split('/').pop() ?? '').replace(/\.[^.]+$/, '') : ''
 }
 
-export function TileButton({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
+export function TileButton(props: Props) {
+  return props.tileStyle === 'minimal' ? <MinimalTile {...props} /> : <ColorfulTile {...props} />
+}
+
+function ColorfulTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
   const playing = !!playback && !playback.paused
   const paused = !!playback?.paused
   const audio = tile.actions.find((a) => a.type === 'audio')
@@ -147,4 +153,138 @@ function sameText(a: string, b: string): boolean {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v))
+}
+
+/** 00:04.0 style, like a media player. */
+function clipLength(sec: number): string {
+  const m = Math.floor(sec / 60)
+  const s = sec - m * 60
+  return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`
+}
+
+/** Mirrored filled waveform as an SVG path in a 100×100 box. */
+function waveformPath(peaks: number[]): string {
+  if (peaks.length < 2) return ''
+  const step = 100 / (peaks.length - 1)
+  const top = peaks.map((p, i) => `${(i * step).toFixed(2)},${(50 - Math.max(1.5, p * 0.48)).toFixed(2)}`)
+  const bottom = peaks.map((p, i) => `${(i * step).toFixed(2)},${(50 + Math.max(1.5, p * 0.48)).toFixed(2)}`).reverse()
+  return `M${top.join('L')}L${bottom.join('L')}Z`
+}
+
+/**
+ * Calm, uniform tiles: every tile shares one surface and the theme's accent, and
+ * every element sits in the same place. The sound's waveform is the texture, and
+ * the played part lights up in the highlight color.
+ */
+function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, onPress, dragProps }: Props) {
+  const playing = !!playback && !playback.paused
+  const paused = !!playback?.paused
+  const audio = tile.actions.find((a) => a.type === 'audio')
+  const peaks = tile.loudness?.mtimeMs === tile.mtimeMs ? tile.loudness?.peaks : undefined
+  const path = peaks ? waveformPath(peaks) : ''
+  const length = playLengthSec(tile)
+  const fileName = fileNameOf(tile)
+  const showFile = display.fileName && !!fileName && !(display.title && sameText(fileName, tile.title))
+  const big = tile.tileSize === '2x2' ? 1.5 : 1
+  const titlePx = clamp(cellPx * 0.078 * big, 10, 24)
+  const smallPx = clamp(cellPx * 0.062, 9, 15)
+  const clipId = `played-${tile.id}`
+  const icons = [...new Set(tile.actions.flatMap((a) => (a.type === 'audio' ? [] : [ACTION_ICONS[a.type]])))]
+
+  return (
+    <button
+      type="button"
+      onPointerDown={(e) => {
+        if (e.button === 0 || e.button === 2) onPress(e)
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') e.preventDefault()
+      }}
+      className={[
+        'relative min-h-0 select-none overflow-hidden rounded-lg border border-slate-800 bg-slate-900 text-left',
+        'transition-[transform,box-shadow] duration-75 hover:border-slate-600 active:scale-[0.98]',
+        'focus-visible:ring-2 focus-visible:ring-sky-300',
+        SPAN[tile.tileSize],
+        paused ? 'ring-2 ring-amber-300/80' : '',
+        selected ? 'outline-dashed outline-2 outline-offset-2 outline-sky-400' : 'outline-none',
+        editing ? 'cursor-grab' : 'cursor-pointer'
+      ].join(' ')}
+      style={{ boxShadow: playing ? highlightShadow(highlight) : undefined, zIndex: playing ? 1 : undefined }}
+      title={tile.path || tile.title}
+      aria-label={tile.title}
+      {...dragProps}
+    >
+      {path && (
+        <svg className="pointer-events-none absolute inset-x-0 top-[24%] h-[52%] w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+          <path d={path} fill="var(--accent)" opacity={0.28} />
+          {playback && (
+            <>
+              <clipPath id={clipId}>
+                <rect x="0" y="0" width={Math.min(100, playback.progress * 100)} height="100" />
+              </clipPath>
+              <path d={path} fill={paused ? '#fcd34d' : highlight.color} opacity={0.85} clipPath={`url(#${clipId})`} />
+            </>
+          )}
+        </svg>
+      )}
+
+      <div className="pointer-events-none absolute inset-x-2 top-1.5">
+        {display.title && (
+          <p className="line-clamp-2 font-medium leading-tight text-slate-100" style={{ fontSize: titlePx }}>
+            {tile.title}
+          </p>
+        )}
+        {showFile && (
+          <p className="truncate leading-tight text-slate-400" style={{ fontSize: smallPx }}>
+            {fileName}
+          </p>
+        )}
+      </div>
+
+      {display.image && tile.image ? (
+        <img
+          src={imageUrl(tile.image)}
+          alt=""
+          draggable={false}
+          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-md object-cover shadow-md ring-1 ring-black/30"
+          style={{ width: cellPx * 0.3 * big, height: cellPx * 0.3 * big }}
+        />
+      ) : (
+        display.emoji &&
+        tile.emoji && (
+          <span
+            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 leading-none drop-shadow"
+            style={{ fontSize: clamp(cellPx * 0.17 * big, 14, 64) }}
+          >
+            {tile.emoji}
+          </span>
+        )
+      )}
+
+      <div className="pointer-events-none absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1" style={{ fontSize: smallPx }}>
+        <span className="flex min-w-0 gap-0.5 text-slate-400">
+          {audio?.loop && <span>⟳</span>}
+          {icons.map((icon) => (
+            <span key={icon}>{icon}</span>
+          ))}
+        </span>
+        {tile.hotkey && (
+          <span
+            className="absolute left-1/2 -translate-x-1/2 rounded-full px-2.5 font-medium text-white"
+            style={{ backgroundColor: 'color-mix(in oklab, var(--accent) 55%, transparent)' }}
+          >
+            {formatHotkey(tile.hotkey)}
+          </span>
+        )}
+        {length !== null && <span className="shrink-0 tabular-nums text-slate-300">{clipLength(length)}</span>}
+      </div>
+
+      <div className="pointer-events-none absolute right-1.5 top-1.5 flex gap-1 text-[10px] font-bold">
+        {cuePlaying && <span className="rounded bg-sky-500/80 px-1.5 py-0.5 text-white">🎧</span>}
+        {paused && <span className="rounded bg-amber-400 px-1.5 py-0.5 text-black">PAUSED</span>}
+        {playback && playback.voices > 1 && <span className="rounded bg-white px-1.5 py-0.5 text-black">×{playback.voices}</span>}
+      </div>
+    </button>
+  )
 }

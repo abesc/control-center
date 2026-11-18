@@ -232,6 +232,33 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
       <ImageSearchSection state={state} api={api} />
 
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+        <h3 className="text-sm font-semibold">Tile style</h3>
+        <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Tile style">
+          {(
+            [
+              ['colorful', 'Colorful', 'Each tile in its own color, pictures full size'],
+              ['minimal', 'Minimal', 'One calm color, waveforms, everything in the same place']
+            ] as const
+          ).map(([value, name, desc]) => (
+            <button
+              key={value}
+              role="radio"
+              aria-checked={state.settings.tileStyle === value}
+              onClick={() => void api.updateSettings({ tileStyle: value })}
+              className={`flex items-center gap-3 rounded-lg border p-3 text-left ${state.settings.tileStyle === value ? 'border-sky-400 bg-slate-900' : 'border-slate-700 hover:border-slate-500'}`}
+            >
+              <StylePreview minimal={value === 'minimal'} />
+              <span>
+                <span className="block text-sm font-medium">{name}</span>
+                <span className="block text-xs text-slate-400">{desc}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className={hint}>Only the look changes. Tile colors, pictures and names are kept, so you can switch back any time.</p>
+      </section>
+
+      <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
         <h3 className="text-sm font-semibold">What tiles show</h3>
         <div className="grid grid-cols-2 gap-2">
           {(
@@ -324,6 +351,30 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
         </>
       )}
     </>
+  )
+}
+
+/** Three tiny tiles that show what a style looks like. */
+function StylePreview({ minimal }: { minimal: boolean }) {
+  const colors = ['#b91c1c', '#047857', '#6d28d9']
+  return (
+    <span className="flex shrink-0 gap-1" aria-hidden>
+      {colors.map((c, i) =>
+        minimal ? (
+          <span key={c} className="relative h-9 w-11 overflow-hidden rounded border border-slate-700 bg-slate-900">
+            <span className="absolute left-1 top-0.5 h-1 w-5 rounded-full bg-slate-300" />
+            <svg className="absolute inset-x-0 top-3 h-4 w-full" viewBox="0 0 20 10" preserveAspectRatio="none">
+              <path d={['M0,5 L3,3 L6,6 L9,2 L12,7 L15,4 L20,5 L15,6 L12,3 L9,8 L6,4 L3,7 L0,5Z', 'M0,5 L4,2 L8,4 L12,1 L16,5 L20,5 L16,5 L12,9 L8,6 L4,8 L0,5Z', 'M0,5 L5,4 L10,1 L15,4 L20,5 L15,6 L10,9 L5,6 L0,5Z'][i]} fill="var(--accent)" opacity={0.5} />
+            </svg>
+            <span className="absolute bottom-0.5 right-1 h-1 w-3 rounded-full bg-slate-500" />
+          </span>
+        ) : (
+          <span key={c} className="flex h-9 w-11 items-center justify-center rounded" style={{ backgroundColor: c }}>
+            <span className="h-1 w-6 rounded-full bg-white/80" />
+          </span>
+        )
+      )}
+    </span>
   )
 }
 

@@ -280,6 +280,8 @@ export interface TileLoudness {
   trim?: [number, number | null]
   /** Length of the whole file. */
   durationSec?: number
+  /** Waveform of the trimmed part: loudest point per slice, 0-100, for the Minimal tile style. */
+  peaks?: number[]
   /** Set when the file couldn't be measured (too large, can't decode). */
   error?: string
 }
@@ -366,6 +368,8 @@ export interface AppSettings {
   clicks: ClickSettings
   theme: ThemeSettings
   tileDisplay: TileDisplay
+  /** How tiles are drawn. Only the look changes; tile colors and pictures are kept either way. */
+  tileStyle: 'colorful' | 'minimal'
   playingHighlight: PlayingHighlight
   midi: MidiSettings
   remote: { enabled: boolean; port: number; password: string }
@@ -526,6 +530,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   normalize: { enabled: true, targetLufs: -16 },
   theme: { background: '#0b0f17', accent: '#38bdf8' },
   tileDisplay: DEFAULT_TILE_DISPLAY,
+  tileStyle: 'colorful',
   playingHighlight: { color: '#22c55e', style: 'both' },
   midi: { enabled: true, feedback: true, stopAll: null, masterVolume: null, cueVolume: null },
   clicks: {

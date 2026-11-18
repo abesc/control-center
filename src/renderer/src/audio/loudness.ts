@@ -124,3 +124,27 @@ export function measureLoudness(channels: Float32Array[], sampleRate: number): L
   const gated = aboveAbsolute.filter((z) => lufsOf(z) > relative)
   return { lufs: lufsOf(mean(gated)), peakDb }
 }
+
+/**
+ * A compact waveform for drawing on a tile: the loudest sample in each of
+ * `count` equal slices, scaled 0-100 against the clip's own loudest moment so
+ * quiet clips still show their shape.
+ */
+export function computePeaks(channels: Float32Array[], count = 48): number[] {
+  const length = channels[0]?.length ?? 0
+  if (!length) return []
+  const raw = new Array<number>(count).fill(0)
+  const per = length / count
+  for (const x of channels) {
+    for (let b = 0; b < count; b++) {
+      let m = raw[b]
+      for (let i = Math.floor(b * per), end = Math.min(length, Math.floor((b + 1) * per)); i < end; i++) {
+        const a = Math.abs(x[i])
+        if (a > m) m = a
+      }
+      raw[b] = m
+    }
+  }
+  const top = Math.max(...raw) || 1
+  return raw.map((v) => Math.round((v / top) * 100))
+}

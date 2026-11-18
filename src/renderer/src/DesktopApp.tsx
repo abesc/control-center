@@ -266,6 +266,7 @@ export function DesktopApp() {
                 columns={board.columns}
                 displayDefaults={state.settings.tileDisplay}
                 highlight={state.settings.playingHighlight}
+            tileStyle={state.settings.tileStyle}
                 editing={editing}
                 selectedId={selectedId}
                 onPress={onPress}

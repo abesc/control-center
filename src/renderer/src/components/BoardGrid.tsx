@@ -4,8 +4,8 @@ import { TileButton } from './TileButton'
 import { looksLikeImageDrag } from '@/lib/imageDrop'
 
 const GAP_PX = 12
-/** Row height as a share of column width: tiles are a little wider than tall. */
-const ROW_RATIO = 0.78
+/** Row height as a share of column width. Minimal tiles are wider than tall, like a clip strip. */
+const ROW_RATIO = { colorful: 0.78, minimal: 0.62 }
 
 interface Props {
   board: Board
@@ -16,6 +16,7 @@ interface Props {
   columns: number | { minTilePx: number }
   displayDefaults: TileDisplay
   highlight: PlayingHighlight
+  tileStyle: 'colorful' | 'minimal'
   editing?: boolean
   selectedId?: string | null
   onPress: (tileId: string, e: React.PointerEvent) => void
@@ -24,7 +25,7 @@ interface Props {
   onDropImage?: (tileId: string, dt: DataTransfer) => void
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -45,7 +46,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
       ? columns
       : Math.max(1, Math.floor((width + GAP_PX) / (columns.minTilePx + GAP_PX)))
   const cellPx = width ? (width - GAP_PX * (cols - 1)) / cols : 140
-  const rowPx = Math.max(56, Math.round(cellPx * ROW_RATIO))
+  const rowPx = Math.max(56, Math.round(cellPx * ROW_RATIO[tileStyle]))
 
   const drop = (targetId: string): void => {
     if (!dragId || dragId === targetId || !onReorder) return
@@ -69,6 +70,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               tile={tiles[id]}
               display={tiles[id].display ?? displayDefaults}
               highlight={highlight}
+              tileStyle={tileStyle}
               cellPx={cellPx}
               playback={playback[id]}
               cuePlaying={!!cuePlayback?.[id]}

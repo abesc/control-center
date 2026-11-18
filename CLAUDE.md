@@ -67,3 +67,4 @@ Electron + TypeScript + React 19 + Tailwind 4, built with electron-vite.
   - `Store.exportSettings()` leaves out secrets, the library path and audio devices.
   - Import backs up the full current data to `userData/backups/` first, keeps this computer's library and devices unless sounds were imported, drops picture references whose files weren't imported, and rescans the library so tiles reattach by path or fingerprint.
   - Archive entries pass through `safeJoin`, so they can't write outside their folders.
+- **Tile style:** `settings.tileStyle` is `'colorful'` (per-tile colors, pictures full size) or `'minimal'` (one surface, the accent color, a waveform background, the title top-left and the length bottom-right). It only changes rendering (`TileButton` → `ColorfulTile` / `MinimalTile`). Waveforms come from `tile.loudness.peaks` (48 points, 0–100, of the trimmed part), computed in the loudness worker, so the remote can draw them too.
