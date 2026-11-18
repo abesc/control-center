@@ -256,6 +256,23 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
           ))}
         </div>
         <p className={hint}>Only the look changes. Tile colors, pictures and names are kept, so you can switch back any time.</p>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-slate-300">Spacing</span>
+          <div className="flex gap-1" role="radiogroup" aria-label="Tile spacing">
+            {(['compact', 'normal', 'roomy'] as const).map((sp) => (
+              <button
+                key={sp}
+                role="radio"
+                aria-checked={state.settings.tileSpacing === sp}
+                onClick={() => void api.updateSettings({ tileSpacing: sp })}
+                className={`rounded-md px-3 py-1 text-sm capitalize ${state.settings.tileSpacing === sp ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+              >
+                {sp}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-slate-500">Space between tiles; it grows and shrinks with tile size.</span>
+        </div>
       </section>
 
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">

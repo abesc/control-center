@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { type Board, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay } from '@shared/types'
+import { type Board, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay, type TileSpacing, TILE_GAP_RATIO } from '@shared/types'
 import { TileButton } from './TileButton'
 import { looksLikeImageDrag } from '@/lib/imageDrop'
 
-const GAP_PX = 12
+/** Gaps never get thinner than this or wider than that, whatever the zoom. */
+const MIN_GAP_PX = 4
+const MAX_GAP_PX = 32
 /** Row height as a share of column width. Minimal tiles are wider than tall, like a clip strip. */
 const ROW_RATIO = { colorful: 0.78, minimal: 0.62 }
 
@@ -17,6 +19,7 @@ interface Props {
   displayDefaults: TileDisplay
   highlight: PlayingHighlight
   tileStyle: 'colorful' | 'minimal'
+  spacing: TileSpacing
   editing?: boolean
   selectedId?: string | null
   onPress: (tileId: string, e: React.PointerEvent) => void
@@ -25,7 +28,7 @@ interface Props {
   onDropImage?: (tileId: string, dt: DataTransfer) => void
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -41,11 +44,15 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
     return () => ro.disconnect()
   }, [])
 
+  // The gap is a share of the tile width: width = cols·cell + (cols−1)·ratio·cell.
+  const ratio = TILE_GAP_RATIO[spacing]
   const cols =
     typeof columns === 'number'
       ? columns
-      : Math.max(1, Math.floor((width + GAP_PX) / (columns.minTilePx + GAP_PX)))
-  const cellPx = width ? (width - GAP_PX * (cols - 1)) / cols : 140
+      : Math.max(1, Math.floor((width + ratio * columns.minTilePx) / (columns.minTilePx * (1 + ratio))))
+  const rawCell = width ? width / (cols + (cols - 1) * ratio) : 140
+  const gapPx = Math.round(Math.min(MAX_GAP_PX, Math.max(MIN_GAP_PX, rawCell * ratio)))
+  const cellPx = width ? (width - gapPx * (cols - 1)) / cols : 140
   const rowPx = Math.max(56, Math.round(cellPx * ROW_RATIO[tileStyle]))
 
   const drop = (targetId: string): void => {
@@ -62,7 +69,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
       ) : (
         <div
           className="grid grid-flow-row-dense"
-          style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: `${rowPx}px` }}
+          style={{ gap: gapPx, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: `${rowPx}px` }}
         >
           {ids.map((id) => (
             <TileButton

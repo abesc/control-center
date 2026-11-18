@@ -267,6 +267,7 @@ export function DesktopApp() {
                 displayDefaults={state.settings.tileDisplay}
                 highlight={state.settings.playingHighlight}
             tileStyle={state.settings.tileStyle}
+            spacing={state.settings.tileSpacing}
                 editing={editing}
                 selectedId={selectedId}
                 onPress={onPress}

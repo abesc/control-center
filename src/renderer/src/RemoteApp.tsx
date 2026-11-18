@@ -81,6 +81,7 @@ export function RemoteApp() {
             displayDefaults={state.settings.tileDisplay}
             highlight={state.settings.playingHighlight}
             tileStyle={state.settings.tileStyle}
+            spacing={state.settings.tileSpacing}
             onPress={(id) => send({ type: 'trigger', tileId: id })}
           />
         ) : (

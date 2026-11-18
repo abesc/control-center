@@ -370,6 +370,8 @@ export interface AppSettings {
   tileDisplay: TileDisplay
   /** How tiles are drawn. Only the look changes; tile colors and pictures are kept either way. */
   tileStyle: 'colorful' | 'minimal'
+  /** Space between tiles, as a share of tile width so it scales with zoom. */
+  tileSpacing: TileSpacing
   playingHighlight: PlayingHighlight
   midi: MidiSettings
   remote: { enabled: boolean; port: number; password: string }
@@ -488,6 +490,11 @@ export interface TileDisplay {
 
 export const DEFAULT_TILE_DISPLAY: TileDisplay = { image: true, emoji: true, title: true, fileName: false }
 
+export type TileSpacing = 'compact' | 'normal' | 'roomy'
+
+/** Gap between tiles as a fraction of tile width. Roomy matches the airy look of dedicated soundboard apps. */
+export const TILE_GAP_RATIO: Record<TileSpacing, number> = { compact: 0.04, normal: 0.08, roomy: 0.13 }
+
 /** How a tile looks while its sound plays. */
 export interface PlayingHighlight {
   /** #rrggbb */
@@ -531,6 +538,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: { background: '#0b0f17', accent: '#38bdf8' },
   tileDisplay: DEFAULT_TILE_DISPLAY,
   tileStyle: 'colorful',
+  tileSpacing: 'normal',
   playingHighlight: { color: '#22c55e', style: 'both' },
   midi: { enabled: true, feedback: true, stopAll: null, masterVolume: null, cueVolume: null },
   clicks: {
