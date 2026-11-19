@@ -221,6 +221,7 @@ export function DesktopApp() {
           </div>
           {board && (
             <div className="hidden shrink-0 items-center gap-1 xl:flex" role="group" aria-label="Tile size">
+              <span className="mr-1 whitespace-nowrap text-xs text-slate-300">Tile size</span>
               <button onClick={() => zoom(-1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Smaller tiles (⌘−)" aria-label="Smaller tiles">−</button>
               <button onClick={() => zoom(1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Bigger tiles (⌘+)" aria-label="Bigger tiles">+</button>
             </div>
