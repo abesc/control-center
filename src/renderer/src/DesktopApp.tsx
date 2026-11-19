@@ -188,6 +188,22 @@ export function DesktopApp() {
           ☰
         </button>
         <h1 className="shrink-0 whitespace-nowrap text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            onClick={() => {
+              setEditing((x) => !x)
+              setSelectedId(null)
+              setMapping(false)
+              midi.learn(null)
+            }}
+            className={`w-28 rounded-md py-1.5 text-center text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+          >
+            {editing ? 'Done editing' : 'Edit'}
+          </button>
+          <button onClick={() => setSettingsOpen(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
+            Settings
+          </button>
+        </div>
 
         <div className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
           {board && (
@@ -225,22 +241,8 @@ export function DesktopApp() {
           >
             🎹
           </button>
-          <button
-            onClick={() => {
-              setEditing((x) => !x)
-              setSelectedId(null)
-              setMapping(false)
-              midi.learn(null)
-            }}
-            className={`w-28 rounded-md py-1.5 text-center text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
-          >
-            {editing ? 'Done editing' : 'Edit'}
-          </button>
           <button onClick={() => setScenesOpen(true)} className="whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
             🎬 Scenes
-          </button>
-          <button onClick={() => setSettingsOpen(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
-            Settings
           </button>
           <button
             onClick={() => stopAll(false)}
