@@ -6,6 +6,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'elec
 import type { AppSettings, AppState, BoardSettings, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
+import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
 import { Library } from './library'
 import { extractProfile, listSounds, PROFILE_FORMAT, type ProfileManifest, type ProfileParts, readManifest, writeProfile } from './profile'
 import { RemoteServer } from './remote'
@@ -487,6 +488,16 @@ function registerIpc(): void {
       sendProgress(null)
     }
   })
+
+  // ---- per-app volume through FineTune (macOS) ----
+  ipcMain.handle('finetune:status', () => fineTuneStatus())
+  ipcMain.handle('finetune:apps', () => runningApps())
+  ipcMain.handle('finetune:setVolume', (_e, bundleId: string, percent: number) =>
+    setAppVolume(bundleId, percent).then(() => null, (err) => errorText(err))
+  )
+  ipcMain.handle('finetune:toggleMute', (_e, bundleId: string) =>
+    toggleAppMute(bundleId).then(() => null, (err) => errorText(err))
+  )
 
   ipcMain.on('playback:report', (_e, state: PlaybackState) => {
     playback = state

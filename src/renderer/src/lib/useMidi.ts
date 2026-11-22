@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type AppState, type MidiBinding, type PlaybackState, sameMidiControl } from '@shared/types'
 import type { DesktopApi } from '../../../preload/api'
+import { sendAppVolume } from './appVolume'
 
 /** What the next MIDI message will be bound to. */
 export type MidiLearnTarget =
   | { kind: 'tile'; tileId: string }
   | { kind: 'stopAll' }
   | { kind: 'fadeAll' }
+  | { kind: 'appVolume'; id: string }
+  | { kind: 'appMute'; id: string }
   | { kind: 'masterVolume' }
   | { kind: 'cueVolume' }
 
@@ -89,7 +92,16 @@ export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned 
 
       if (learn) {
         // Volumes need a fader or knob (CC); everything else takes a note or a CC button.
-        if ((learn.kind === 'masterVolume' || learn.kind === 'cueVolume') && !isCC) return
+        if ((learn.kind === 'masterVolume' || learn.kind === 'cueVolume' || learn.kind === 'appVolume') && !isCC) return
+        if (learn.kind === 'appVolume' || learn.kind === 'appMute') {
+          const field = learn.kind === 'appVolume' ? 'volume' : 'mute'
+          const id = learn.id
+          void a.updateSettings({
+            midi: { ...st.settings.midi, appControls: st.settings.midi.appControls.map((c) => (c.id === id ? { ...c, [field]: binding } : c)) }
+          })
+          setLearning(null)
+          return
+        }
         if (learn.kind === 'tile') {
           // One pad, one tile: giving a pad to this tile takes it off any other.
           for (const other of Object.values(st.tiles)) {
@@ -112,9 +124,19 @@ export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned 
         ccValues.current.set(key, value)
         if (m.masterVolume && sameMidiControl(m.masterVolume, binding)) return void a.updateSettings({ masterVolume: value / 127 })
         if (m.cueVolume && sameMidiControl(m.cueVolume, binding)) return void a.updateSettings({ cueVolume: value / 127 })
+        // App volume faders (FineTune).
+        let handled = false
+        for (const c of m.appControls) {
+          if (c.volume && sameMidiControl(c.volume, binding)) {
+            sendAppVolume(a, c.bundleId, (value / 127) * c.maxPercent)
+            handled = true
+          }
+        }
+        if (handled) return
         // A CC used as a button fires as it crosses the middle going up.
         if (!(prev < 64 && value >= 64)) return
       }
+      for (const c of m.appControls) if (c.mute && sameMidiControl(c.mute, binding)) void a.toggleAppMute(c.bundleId)
       if (m.stopAll && sameMidiControl(m.stopAll, binding)) return stop(true)
       if (m.fadeAll && sameMidiControl(m.fadeAll, binding)) return stop(false)
       for (const tile of Object.values(st.tiles)) {

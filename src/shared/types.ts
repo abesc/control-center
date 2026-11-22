@@ -467,6 +467,23 @@ export interface MidiBinding {
   device: string | null
 }
 
+/**
+ * A fader and/or button for one app's volume through FineTune (macOS per-app
+ * volume, controlled with finetune:// URLs). Only on a Mac with FineTune.
+ */
+export interface AppVolumeControl {
+  id: string
+  /** macOS bundle ID, e.g. com.spotify.client */
+  bundleId: string
+  name: string
+  /** CC fader for the volume. */
+  volume: MidiBinding | null
+  /** Pad or button that toggles mute. */
+  mute: MidiBinding | null
+  /** Fader top: 100 = normal, up to 400 with FineTune's boost. */
+  maxPercent: number
+}
+
 export interface MidiSettings {
   enabled: boolean
   /** Light pads on the controller while their tile plays (note on/off back to it). */
@@ -476,6 +493,8 @@ export interface MidiSettings {
   /** Faders or knobs (CC) for volumes. */
   masterVolume: MidiBinding | null
   cueVolume: MidiBinding | null
+  /** Per-app volume faders and mute buttons through FineTune. */
+  appControls: AppVolumeControl[]
 }
 
 export function sameMidiControl(a: MidiBinding, b: MidiBinding): boolean {
@@ -545,7 +564,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tileStyle: 'colorful',
   tileSpacing: 'normal',
   playingHighlight: { color: '#22c55e', style: 'both' },
-  midi: { enabled: true, feedback: true, stopAll: null, fadeAll: null, masterVolume: null, cueVolume: null },
+  midi: { enabled: true, feedback: true, stopAll: null, fadeAll: null, masterVolume: null, cueVolume: null, appControls: [] },
   clicks: {
     shortSecondClick: 'restart',
     longSecondClick: 'fadeOut',

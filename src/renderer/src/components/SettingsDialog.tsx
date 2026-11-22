@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   type AppState,
+  type AppVolumeControl,
   type ClickMode,
   type ClickSettings,
   type SecondClick,
@@ -26,6 +27,7 @@ import { VolumeSlider } from './VolumeSlider'
 import { ProfileTab } from './ProfileTab'
 import { MODIFIER_LABELS } from '@/lib/clicks'
 import { describeMidi, type MidiLearnTarget } from '@/lib/useMidi'
+import { sendAppVolume } from '@/lib/appVolume'
 
 type MidiApi = { devices: string[]; error: string | null; learning: MidiLearnTarget | null; learn: (t: MidiLearnTarget | null) => void }
 
@@ -389,7 +391,129 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
           </p>
         </>
       )}
+      <AppVolumeSection state={state} api={api} midi={midi} />
     </>
+  )
+}
+
+/** Faders and mute buttons for other apps' volume, through FineTune (macOS). */
+function AppVolumeSection({ state, api, midi }: { state: AppState; api: DesktopApi; midi: MidiApi }) {
+  const m = state.settings.midi
+  const [status, setStatus] = useState<{ available: boolean; reason?: string; version?: string } | null>(null)
+  const [apps, setApps] = useState<{ name: string; bundleId: string }[]>([])
+  // FineTune can't be read back, so each test slider just shows the last value sent from here.
+  const [levels, setLevels] = useState<Record<string, number>>({})
+  const [error, setError] = useState<string | null>(null)
+  const refreshApps = (): void => void api.runningApps().then(setApps)
+  useEffect(() => {
+    void api.fineTuneStatus().then(setStatus)
+    refreshApps()
+  }, [api])
+
+  const setControls = (appControls: AppVolumeControl[]): void => void api.updateSettings({ midi: { ...m, appControls } })
+  const update = (id: string, patch: Partial<AppVolumeControl>): void =>
+    setControls(m.appControls.map((c) => (c.id === id ? { ...c, ...patch } : c)))
+  const add = (): void => {
+    const taken = new Set(m.appControls.map((c) => c.bundleId))
+    const first = apps.find((a) => !taken.has(a.bundleId)) ?? { name: 'Spotify', bundleId: 'com.spotify.client' }
+    setControls([...m.appControls, { id: crypto.randomUUID(), bundleId: first.bundleId, name: first.name, volume: null, mute: null, maxPercent: 100 }])
+  }
+  const learnBtn = (c: AppVolumeControl, kind: 'appVolume' | 'appMute') => {
+    const b = kind === 'appVolume' ? c.volume : c.mute
+    const isLearning = midi.learning?.kind === kind && 'id' in midi.learning && midi.learning.id === c.id
+    return (
+      <span className="flex min-w-0 items-center gap-1">
+        <button
+          onClick={() => midi.learn(isLearning ? null : { kind, id: c.id })}
+          disabled={!m.enabled || !midi.devices.length}
+          className={`${field} truncate text-left text-xs disabled:opacity-50 ${isLearning ? 'border-sky-400 text-sky-300' : ''}`}
+          title={b ? describeMidi(b) : undefined}
+        >
+          {isLearning ? (kind === 'appVolume' ? 'Move a fader…' : 'Press a button…') : b ? describeMidi(b) : kind === 'appVolume' ? 'Fader: learn' : 'Mute: learn'}
+        </button>
+        {b && !isLearning && (
+          <button onClick={() => update(c.id, kind === 'appVolume' ? { volume: null } : { mute: null })} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Clear">✕</button>
+        )}
+      </span>
+    )
+  }
+
+  return (
+    <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+      <h3 className="text-sm font-semibold">App volume (FineTune)</h3>
+      {!status ? null : !status.available ? (
+        <p className="text-sm text-amber-400">
+          {status.reason} FineTune adds volume per app to macOS; get it from <span className="select-all font-mono">github.com/ronitsingh10/FineTune</span> or
+          with <span className="select-all font-mono">brew install --cask finetune</span>.
+        </p>
+      ) : (
+        <>
+          <p className="-mt-1 text-xs text-slate-500">
+            Give any app on this Mac a fader and a mute button. Uses FineTune {status.version} (keep it running in the menu bar). The slider
+            on each row tests it without a controller.
+          </p>
+          {m.appControls.map((c) => {
+            const options = apps.some((a) => a.bundleId === c.bundleId) ? apps : [{ name: c.name, bundleId: c.bundleId }, ...apps]
+            const level = levels[c.id] ?? 100
+            return (
+              <div key={c.id} className="flex flex-col gap-2 rounded-lg border border-slate-800 p-3">
+                <div className="grid grid-cols-[1fr_auto_auto] items-center gap-2">
+                  <select
+                    className={field}
+                    value={c.bundleId}
+                    onFocus={refreshApps}
+                    onChange={(e) => {
+                      const app = options.find((a) => a.bundleId === e.target.value)
+                      if (app) update(c.id, { bundleId: app.bundleId, name: app.name })
+                    }}
+                    aria-label="App"
+                  >
+                    {options.map((a) => <option key={a.bundleId} value={a.bundleId}>{a.name}</option>)}
+                  </select>
+                  <select className={`${field} w-28`} value={c.maxPercent} onChange={(e) => update(c.id, { maxPercent: Number(e.target.value) })} title="Volume at the top of the fader" aria-label="Fader top">
+                    {[100, 150, 200, 400].map((p) => <option key={p} value={p}>Top {p}%</option>)}
+                  </select>
+                  <button onClick={() => setControls(m.appControls.filter((x) => x.id !== c.id))} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Remove app">✕</button>
+                </div>
+                <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+                  {learnBtn(c, 'appVolume')}
+                  {learnBtn(c, 'appMute')}
+                  <button
+                    onClick={async () => setError(await api.toggleAppMute(c.bundleId))}
+                    className="rounded-md bg-slate-800 px-3 py-1.5 text-xs hover:bg-slate-700"
+                    title="Toggle mute now"
+                  >
+                    Mute
+                  </button>
+                </div>
+                <label className="flex items-center gap-3 text-xs text-slate-400">
+                  Test
+                  <input
+                    type="range"
+                    min={0}
+                    max={c.maxPercent}
+                    value={Math.min(level, c.maxPercent)}
+                    onChange={(e) => {
+                      const v = Number(e.target.value)
+                      setLevels({ ...levels, [c.id]: v })
+                      sendAppVolume(api, c.bundleId, v)
+                    }}
+                    className="flex-1 accent-sky-400"
+                    aria-label={`${c.name} volume`}
+                  />
+                  <span className="w-10 tabular-nums">{Math.round(Math.min(level, c.maxPercent))}%</span>
+                </label>
+              </div>
+            )
+          })}
+          <div className="flex items-center gap-3">
+            <button onClick={add} className={smallBtn}>+ Add app</button>
+            {!m.enabled && <span className="text-xs text-slate-500">Turn on MIDI above to learn faders. The test sliders work either way.</span>}
+          </div>
+          {error && <p className="text-xs text-red-400">{error}</p>}
+        </>
+      )}
+    </section>
   )
 }
 

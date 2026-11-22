@@ -78,6 +78,11 @@ export interface DesktopApi {
     parts: ProfileParts
   ): Promise<{ canceled?: boolean; error?: string; images?: number; sounds?: number; droppedImages?: number; backup?: string; libraryPath?: string | null }>
   onProfileProgress(cb: (p: { phase: 'export' | 'import'; doneBytes: number; totalBytes: number; file: string } | null) => void): () => void
+  fineTuneStatus(): Promise<{ available: boolean; reason?: string; version?: string }>
+  runningApps(): Promise<{ name: string; bundleId: string }[]>
+  /** Resolves to an error message, or null. */
+  setAppVolume(bundleId: string, percent: number): Promise<string | null>
+  toggleAppMute(bundleId: string): Promise<string | null>
   spotifyConnect(): Promise<string | null>
   spotifyDisconnect(): Promise<void>
   spotifyDevices(): Promise<{ devices?: SpotifyDeviceInfo[]; error?: string }>
