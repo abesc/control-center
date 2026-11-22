@@ -37,18 +37,20 @@ interface Props {
   selectedId?: string | null
   onPress: (tileId: string, e: React.PointerEvent) => void
   onReorder?: (order: string[]) => void
+  /** Edit mode: show hidden tiles (faded) so they can be unhidden. */
+  showHidden?: boolean
   /** MIDI mapping mode: label each tile with its pad, and mark the one waiting. */
   midiMapping?: { labelFor: (tile: Tile) => string; armedId: string | null }
   /** Edit mode: a picture dragged in from a browser or the desktop, dropped on a tile. */
   onDropImage?: (tileId: string, dt: DataTransfer) => void
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage, midiMapping }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage, midiMapping, showHidden }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
-  const ids = board.tileIds.filter((id) => tiles[id])
+  const ids = board.tileIds.filter((id) => tiles[id] && (showHidden || !tiles[id].hidden))
   const idsKey = ids.join('|')
 
   // While dragging, tiles are shown in the order they'd have if dropped now.
@@ -143,7 +145,10 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
 
   const commit = (): void => {
     if (dragId && preview && onReorder && preview.join('|') !== idsKey) {
-      onReorder(preview)
+      // Hidden tiles aren't on screen: keep them where they were and fill the visible slots in the new order.
+      const queue = [...preview]
+      const visible = new Set(preview)
+      onReorder(board.tileIds.map((id) => (visible.has(id) ? queue.shift()! : id)))
       setPending(preview)
     }
     setPreview(null)
@@ -190,7 +195,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               playback={playback[id]}
               cuePlaying={!!cuePlayback?.[id]}
               selected={selectedId === id || imageOver === id}
-              dimmed={dragId === id}
+              dimmed={dragId === id || !!tiles[id].hidden}
               editing={editing}
               onPress={(e) => onPress(id, e)}
               dragProps={

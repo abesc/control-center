@@ -238,6 +238,11 @@ export function TileEditor({
       </div>
 
       <div>
+        <label className="mb-3 flex items-center gap-2 text-sm text-slate-200">
+          <input type="checkbox" checked={!!tile.hidden} onChange={(e) => onChange({ hidden: e.target.checked })} className="accent-sky-400" />
+          Hide this tile
+          <span className="text-xs text-slate-500">(hotkey and MIDI pad still work)</span>
+        </label>
         <span className={label}>Show on tile</span>
         <div className="grid grid-cols-2 gap-x-3 gap-y-1">
           {(

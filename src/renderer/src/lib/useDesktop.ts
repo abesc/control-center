@@ -149,8 +149,13 @@ export function useDesktop() {
     if (clicks) engine.setClicks(clicks)
   }, [engine, clicks])
 
+  /** Bumped on every Fade All / Stop All (key, click, MIDI or tablet) so the button can flash. */
+  const [stopFlash, setStopFlash] = useState<{ hard: boolean; n: number }>({ hard: false, n: 0 })
   const stopAll = useCallback(
-    (hard = false) => engine.stopAll(hard ? 0 : (stateRef.current?.settings.fadeAllMs ?? 2000)),
+    (hard = false) => {
+      engine.stopAll(hard ? 0 : (stateRef.current?.settings.fadeAllMs ?? 2000))
+      setStopFlash((f) => ({ hard, n: f.n + 1 }))
+    },
     [engine]
   )
 
@@ -183,6 +188,6 @@ export function useDesktop() {
 
   return {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
-    getWaveform, previewFrom, stopPreview, seek, togglePause, stopTile
+    getWaveform, previewFrom, stopPreview, seek, togglePause, stopTile, stopFlash
   }
 }

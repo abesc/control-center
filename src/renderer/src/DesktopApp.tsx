@@ -19,13 +19,28 @@ const MAX_COLUMNS = 16
 export function DesktopApp() {
   const {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
-    getWaveform, previewFrom, stopPreview, seek, togglePause, stopTile
+    getWaveform, previewFrom, stopPreview, seek, togglePause, stopTile, stopFlash
   } = useDesktop()
+  const fadeBtn = useRef<HTMLButtonElement>(null)
+  const stopBtn = useRef<HTMLButtonElement>(null)
+  // Flash the button that just ran, so it's clear the keypress (or pad, or tablet) worked.
+  useEffect(() => {
+    if (!stopFlash.n) return
+    const btn = stopFlash.hard ? stopBtn.current : fadeBtn.current
+    btn?.animate(
+      [
+        { filter: 'brightness(2.2)', boxShadow: '0 0 0 4px #ffffff, 0 0 24px 6px rgba(255,255,255,0.6)', transform: 'scale(1.08)' },
+        { filter: 'brightness(1)', boxShadow: '0 0 0 0 transparent', transform: 'scale(1)' }
+      ],
+      { duration: 500, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
+    )
+  }, [stopFlash])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [scenesOpen, setScenesOpen] = useState(false)
+  const [showHiddenTiles, setShowHiddenTiles] = useState(true)
   // The board list on the left; remembered on this computer.
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
@@ -246,6 +261,7 @@ export function DesktopApp() {
             🎬 Scenes
           </button>
           <button
+            ref={fadeBtn}
             onClick={() => stopAll(false)}
             title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (Esc). Change the time in Settings → General.`}
             className={`w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
@@ -253,6 +269,7 @@ export function DesktopApp() {
             FADE ALL
           </button>
           <button
+            ref={stopBtn}
             onClick={() => stopAll(true)}
             title="Cut everything at once (Shift+Esc)"
             className={`w-32 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
@@ -324,6 +341,9 @@ export function DesktopApp() {
               {editing && (
                 <BoardSettingsBar
                   board={board}
+                  hiddenTileIds={new Set(board.tileIds.filter((id) => state.tiles[id]?.hidden))}
+                  showHidden={showHiddenTiles}
+                  onShowHidden={setShowHiddenTiles}
                   canDelete={board.tileIds.every((id) => state.tiles[id]?.boardId !== undefined)}
                   onChange={(p) => void api.updateBoard(board.id, p)}
                   onAddTile={async () => setSelectedId(await api.createTile(board.id))}
@@ -355,6 +375,7 @@ export function DesktopApp() {
                 selectedId={selectedId}
                 onPress={onPress}
                 onReorder={(order) => void api.updateBoard(board.id, { order })}
+                showHidden={editing && showHiddenTiles}
                 midiMapping={
                   mapping
                     ? {
@@ -441,6 +462,9 @@ export function DesktopApp() {
 
 interface BoardBarProps {
   board: Board
+  hiddenTileIds: Set<string>
+  showHidden: boolean
+  onShowHidden: (v: boolean) => void
   imagesProgress: { done: number; total: number; title: string } | null
   imagesResult: string | null
   onFindImages: (replaceFound: boolean) => void
@@ -452,8 +476,9 @@ interface BoardBarProps {
   onDelete: () => void
 }
 
-function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, imagesProgress, imagesResult, onFindImages, imageSearch }: BoardBarProps) {
+function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canDelete, onChange, onAddTile, onDelete, imagesProgress, imagesResult, onFindImages, imageSearch }: BoardBarProps) {
   const [replaceFound, setReplaceFound] = useState(false)
+  const hiddenCount = board.tileIds.filter((id) => hiddenTileIds.has(id)).length
   const [name, setName] = useState(board.name ?? '')
   const [tags, setTags] = useState(board.tags.join(', '))
   useEffect(() => {
@@ -495,6 +520,12 @@ function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, ima
       >
         {board.hidden ? 'Unhide board' : 'Hide board'}
       </button>
+      {hiddenCount > 0 && (
+        <label className="flex items-center gap-1 text-slate-400" title="Hidden tiles show faded while this is on, so you can unhide them">
+          <input type="checkbox" checked={showHidden} onChange={(e) => onShowHidden(e.target.checked)} className="accent-sky-400" />
+          show {hiddenCount} hidden tile{hiddenCount === 1 ? '' : 's'}
+        </label>
+      )}
       <button onClick={onAddTile} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700">
         + Add tile
       </button>

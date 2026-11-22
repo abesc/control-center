@@ -259,6 +259,8 @@ export interface Tile {
   imageCredit?: string
   /** Chosen by the automatic lookup (so a later lookup may replace it). */
   imageAuto?: boolean
+  /** Left off the board (and the tablet). Its hotkey and MIDI pad still work; the file is untouched. */
+  hidden?: boolean
   /** USB MIDI pad, key or button that fires this tile. */
   midi?: MidiBinding
   /** What the tile shows; absent uses Settings → Appearance. */
