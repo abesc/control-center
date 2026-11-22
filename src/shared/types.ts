@@ -50,8 +50,10 @@ export interface ClickSettings {
     shift: ClickMode
     /** ⌥ Option on Mac, Alt on Windows. */
     alt: ClickMode
-    /** Right-click (or Ctrl-click on Mac). */
+    /** Right-click. */
     right: ClickMode
+    /** ⌃ Control-click on a Mac (on Windows, Ctrl is the primary modifier). */
+    control: ClickMode
   }
 }
 
@@ -570,7 +572,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   clicks: {
     shortSecondClick: 'restart',
     longSecondClick: 'fadeOut',
-    modifiers: { primary: 'stop', shift: 'fadeOut', alt: 'preview', right: 'preview' }
+    modifiers: { primary: 'stop', shift: 'fadeOut', alt: 'preview', right: 'preview', control: 'edit' }
   },
   remote: { enabled: true, port: 7420, password: '123' },
   integrations: {

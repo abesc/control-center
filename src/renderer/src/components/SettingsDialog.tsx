@@ -673,7 +673,7 @@ function ClicksTab({ state, api }: { state: AppState; api: DesktopApi }) {
         <h3 className="text-sm font-semibold">Clicking with a modifier</h3>
         {(Object.keys(MODIFIER_LABELS) as (keyof ClickSettings['modifiers'])[]).map((key) => (
           <label key={key} className="grid grid-cols-[14rem_1fr] items-center gap-3">
-            <span className="text-sm text-slate-200">{MODIFIER_LABELS[key]}</span>
+            <span className="text-sm text-slate-200">{MODIFIER_LABELS[key]!}</span>
             <select className={field} value={clicks.modifiers[key]} onChange={(e) => setMod(key, e.target.value as ClickMode)}>
               {Object.entries(CLICK_MODE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
