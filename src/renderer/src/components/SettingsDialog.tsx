@@ -201,7 +201,7 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
         <span className={label}>Fade All time (ms)</span>
         <NumberInput min={0} step={100} className={field} value={settings.fadeAllMs} onCommit={(v) => void api.updateSettings({ fadeAllMs: v })} />
         <p className={hint}>
-          Fade All (and Esc) fades every sound out over this long. Stop All (and Shift+Esc) cuts at once. Lights are left as they are.
+          Fade All (and the ` key) fades every sound out over this long. Stop All (and Esc) cuts at once. Lights are left as they are.
         </p>
       </section>
     </>

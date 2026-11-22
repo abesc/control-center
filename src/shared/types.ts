@@ -364,7 +364,7 @@ export interface AppSettings {
   cueDeviceId: string
   masterVolume: number
   cueVolume: number
-  /** How long Fade All (and Esc) takes. Stop All cuts at once. */
+  /** How long Fade All (and the ` key) takes. Stop All (Esc) cuts at once. */
   fadeAllMs: number
   /** Combine left and right into one channel, sent to both speakers. Files are untouched. */
   mono: { main: boolean; cue: boolean }

@@ -43,7 +43,7 @@ Electron + TypeScript + React 19 + Tailwind 4, built with electron-vite.
 ## Conventions
 
 - A tile has `actions: TileAction[]`, and `audio` is just one action type. Add lighting, WLED, outlets, Spotify and FreeShow as new action types; don't build them as special cases.
-- Tile hotkeys use `KeyboardEvent.code` (layout-independent) and work on every board. `Escape` fades out everything and `Shift+Escape` cuts it immediately; both are reserved.
+- Tile hotkeys use `KeyboardEvent.code` (layout-independent) and work on every board. `Escape` is Stop All (instant cut) and `` ` `` (Backquote) is Fade All; both are reserved.
 - **Scenes** (`AppState.scenes`) are named lists of device actions. They are recalled with a `scene` action, which can appear on a tile, in a timed cue, or from the Scenes window. Scenes can't contain scenes. Capture snapshots DMX channels 1..highest-ever-set (zeros included) and each WLED's state (`mode: 'state'`).
 - **Custom tiles** (`tile.boardId` set) have no sound file and exist for device actions. Boards made in the app have `created: true` and also create a folder in the library.
 - The remote server and Companion API need `settings.remote.password` (default `123`), sent as `?key=` or the `X-Control-Key` header. WebSocket clients with a wrong key are closed with code 4001. `remoteState()` in main blanks the password before state goes to the remote.
@@ -68,7 +68,7 @@ Electron + TypeScript + React 19 + Tailwind 4, built with electron-vite.
   - Import backs up the full current data to `userData/backups/` first, keeps this computer's library and devices unless sounds were imported, drops picture references whose files weren't imported, and rescans the library so tiles reattach by path or fingerprint.
   - Archive entries pass through `safeJoin`, so they can't write outside their folders.
 - **Tile style:** `settings.tileStyle` is `'colorful'` (per-tile colors, pictures full size) or `'minimal'` (one surface, the accent color, a waveform background, the title top-left and the length bottom-right). It only changes rendering (`TileButton` → `ColorfulTile` / `MinimalTile`). Waveforms come from `tile.loudness.peaks` (48 points, 0–100, of the trimmed part), computed in the loudness worker, so the remote can draw them too.
-- **Fade All / Stop All:** both use the `stopAll` command with a `hard` flag. Fade All (`hard: false`, Esc, `/api/fade-all`, MIDI `fadeAll`) fades over `settings.fadeAllMs` (default 2000). Stop All (`hard: true`, Shift+Esc, `/api/stop-all`, MIDI `stopAll`) cuts with only a declick. `mergeSettings` carries over a customized legacy `stopAllFadeMs`.
+- **Fade All / Stop All:** both use the `stopAll` command with a `hard` flag. Fade All (`hard: false`, the ` key, `/api/fade-all`, MIDI `fadeAll`) fades over `settings.fadeAllMs` (default 2000). Stop All (`hard: true`, Esc, `/api/stop-all`, MIDI `stopAll`) cuts with only a declick. `mergeSettings` carries over a customized legacy `stopAllFadeMs`.
 - **App volume through FineTune** (macOS):
   - `main/finetune.ts` sends `finetune://set-volumes` and `finetune://toggle-mute` with `shell.openExternal(url, { activate: false })`, so FineTune stays in the background. Running apps are listed with `/usr/bin/lsappinfo list`, which needs no permission prompt.
   - Rows live in `settings.midi.appControls` (app ID, fader CC, mute pad, top %). `lib/appVolume.ts` throttles each app to one URL per 80 ms and always sends the last position.

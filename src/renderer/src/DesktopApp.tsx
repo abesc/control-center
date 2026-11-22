@@ -144,9 +144,14 @@ export function DesktopApp() {
         if (e.code === 'Digit0') return (e.preventDefault(), board && void api.updateBoard(board.id, { columns: 6 }))
         if (e.code === 'Backslash') return (e.preventDefault(), toggleSidebar())
       }
+      // Esc: Stop All (instant cut). ` (the key left of 1): Fade All.
       if (e.code === 'Escape') {
         e.preventDefault()
-        return stopAll(e.shiftKey)
+        return stopAll(true)
+      }
+      if (e.code === 'Backquote' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault()
+        return stopAll(false)
       }
       const combo = comboFromEvent(e)
       if (!combo || !state) return
@@ -263,7 +268,7 @@ export function DesktopApp() {
           <button
             ref={fadeBtn}
             onClick={() => stopAll(false)}
-            title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (Esc). Change the time in Settings → General.`}
+            title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (\` key). Change the time in Settings → General.`}
             className={`w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
           >
             FADE ALL
@@ -271,7 +276,7 @@ export function DesktopApp() {
           <button
             ref={stopBtn}
             onClick={() => stopAll(true)}
-            title="Cut everything at once (Shift+Esc)"
+            title="Cut everything at once (Esc)"
             className={`w-32 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
           >
             STOP ALL{playingCount > 0 && ` (${playingCount})`}

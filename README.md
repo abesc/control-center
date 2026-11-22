@@ -24,7 +24,7 @@ The builds aren't code-signed yet, so the first launch needs one extra click:
 - **Auto-level:** every sound is played at the same average loudness (EBU R128).
 - **Now playing:** a timeline for each long sound that's playing, so you can jump ahead, pause or stop.
 - **Two outputs:** the room (main) and headphones (cue) for previewing.
-- **Fade All and Stop All:** Fade All (or Esc) fades every sound out over a time you set; Stop All (or Shift+Esc) cuts at once.
+- **Fade All and Stop All:** Fade All (or the ` key) fades every sound out over a time you set; Stop All (or Esc) cuts at once.
 - **Tablet remote and Bitfocus Companion:** open the address shown in Settings → Remote on any device on the same network. The password defaults to `123`.
 - **USB MIDI:** "learn" a pad for any tile. Map stop-all and volume faders, and pads can light up while their sound plays.
 - **Lights and more:**
