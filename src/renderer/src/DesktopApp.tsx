@@ -40,6 +40,9 @@ export function DesktopApp() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [scenesOpen, setScenesOpen] = useState(false)
+  // Called just before Edit mode or the editor panel opens or closes, so tiles glide instead of jumping.
+  const morphRef = useRef<(() => void) | null>(null)
+  const morph = useCallback(() => morphRef.current?.(), [])
   const [showHiddenTiles, setShowHiddenTiles] = useState(true)
   // The board list on the left; remembered on this computer.
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -166,7 +169,10 @@ export function DesktopApp() {
 
   const onPress = useCallback(
     (tileId: string, e: React.PointerEvent) => {
-      if (editing) return setSelectedId(tileId)
+      if (editing) {
+        if (!selectedId) morph() // the editor panel is about to open
+        return setSelectedId(tileId)
+      }
       if (mapping) {
         const armed = midi.learning?.kind === 'tile' && midi.learning.tileId === tileId
         return midi.learn(armed ? null : { kind: 'tile', tileId })
@@ -174,12 +180,13 @@ export function DesktopApp() {
       if (!state) return
       const mode = clickModeFor(e, state.settings.clicks)
       if (mode === 'edit') {
+        morph()
         setEditing(true)
         return setSelectedId(tileId)
       }
       trigger(tileId, mode)
     },
-    [editing, trigger, state, mapping, midi]
+    [editing, trigger, state, mapping, midi, selectedId, morph]
   )
 
   const loadEffects = useCallback(async (deviceId: string) => (await api.wledEffects(deviceId)).effects ?? null, [api])
@@ -214,6 +221,7 @@ export function DesktopApp() {
           </button>
           <button
             onClick={() => {
+              morph()
               setEditing((x) => !x)
               setSelectedId(null)
               setMapping(false)
@@ -297,7 +305,19 @@ export function DesktopApp() {
           />
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]" onWheel={onWheel}>
+        <main
+          className="min-w-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]"
+          onWheel={onWheel}
+          // In Edit mode, a click on empty space (not a tile, the Edit bar or a control) leaves Edit mode.
+          onPointerDown={(e) => {
+            if (!editing || e.button !== 0) return
+            const t = e.target as HTMLElement
+            if (t.closest('button, input, select, textarea, label, a, [data-keep-edit]')) return
+            morph()
+            setEditing(false)
+            setSelectedId(null)
+          }}
+        >
           {!state.settings.libraryPath ? (
             <Welcome onChoose={() => void api.chooseLibrary()} />
           ) : !board ? (
@@ -380,6 +400,7 @@ export function DesktopApp() {
                 selectedId={selectedId}
                 onPress={onPress}
                 onReorder={(order) => void api.updateBoard(board.id, { order })}
+                morphRef={morphRef}
                 showHidden={editing && showHiddenTiles}
                 midiMapping={
                   mapping
@@ -430,7 +451,10 @@ export function DesktopApp() {
               void api.deleteTile(selected.id)
               setSelectedId(null)
             }}
-            onClose={() => setSelectedId(null)}
+            onClose={() => {
+              morph()
+              setSelectedId(null)
+            }}
             onRecordingChange={onRecordingChange}
           />
         )}
@@ -493,7 +517,7 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
   const input = 'rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm'
 
   return (
-    <div className="mb-4 flex flex-wrap items-end gap-4 rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-400">
+    <div data-keep-edit className="cc-drop-in mb-4 flex flex-wrap items-end gap-4 rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-400">
       <label className="flex flex-col gap-1">
         Board name
         <input

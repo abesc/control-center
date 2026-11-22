@@ -131,7 +131,7 @@ export function TileEditor({
     : undefined
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col gap-4 overflow-y-auto overflow-x-hidden border-l border-slate-800 bg-slate-950 p-4">
+    <aside className="cc-panel-in flex w-96 shrink-0 flex-col gap-4 overflow-y-auto overflow-x-hidden border-l border-slate-800 bg-slate-950 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-slate-100">Edit tile</h2>

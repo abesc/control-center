@@ -39,13 +39,18 @@ interface Props {
   onReorder?: (order: string[]) => void
   /** Edit mode: show hidden tiles (faded) so they can be unhidden. */
   showHidden?: boolean
+  /**
+   * Filled with a function to call just before the layout changes shape (Edit
+   * mode on or off, editor panel opening): tiles then glide to their new spots.
+   */
+  morphRef?: React.MutableRefObject<(() => void) | null>
   /** MIDI mapping mode: label each tile with its pad, and mark the one waiting. */
   midiMapping?: { labelFor: (tile: Tile) => string; armedId: string | null }
   /** Edit mode: a picture dragged in from a browser or the desktop, dropped on a tile. */
   onDropImage?: (tileId: string, dt: DataTransfer) => void
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage, midiMapping, showHidden }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage, midiMapping, showHidden, morphRef }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -142,6 +147,51 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
     }
     return null
   }
+
+  // ---- layout morph: remember where tiles are on screen, then animate from there
+  const morph = useRef<{ rects: Map<string, DOMRect>; at: number } | null>(null)
+  if (morphRef) {
+    morphRef.current = () => {
+      const grid = gridRef.current
+      if (!grid) return
+      const rects = new Map<string, DOMRect>()
+      ;([...grid.children] as HTMLElement[]).forEach((el, i) => rects.set(order[i], el.getBoundingClientRect()))
+      morph.current = { rects, at: performance.now() }
+    }
+  }
+  // Runs again when the width settles (the panel squeezes the grid a frame later),
+  // always animating from the captured spots, so the motion ends exactly in place.
+  useLayoutEffect(() => {
+    const m = morph.current
+    const grid = gridRef.current
+    if (!m || !grid) return
+    if (performance.now() - m.at > 500) {
+      morph.current = null
+      return
+    }
+    ;([...grid.children] as HTMLElement[]).forEach((el, i) => {
+      el.getAnimations().forEach((a) => a.cancel())
+      const first = m.rects.get(order[i])
+      const last = el.getBoundingClientRect()
+      if (!first) {
+        // New on screen (e.g. hidden tiles appearing in Edit mode): fade in.
+        el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+        return
+      }
+      const dx = first.left - last.left
+      const dy = first.top - last.top
+      const sx = first.width / (last.width || 1)
+      const sy = first.height / (last.height || 1)
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) return
+      el.animate(
+        [
+          { transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+          { transformOrigin: 'top left', transform: 'none' }
+        ],
+        { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
+      )
+    })
+  }, [editing, width, cols, rowPx, gapPx, showHidden, orderKey])
 
   const commit = (): void => {
     if (dragId && preview && onReorder && preview.join('|') !== idsKey) {
