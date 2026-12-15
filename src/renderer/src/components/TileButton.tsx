@@ -1,4 +1,4 @@
-import { ACTION_ICONS, type PlayingHighlight, type Tile, type TileDisplay, type TilePlayback, highlightShadow, playLengthSec } from '@shared/types'
+import { ACTION_ICONS, type PhotoTileSettings, type PlayingHighlight, type Tile, type TileDisplay, type TilePlayback, type TileStyle, highlightShadow, playLengthSec } from '@shared/types'
 import { formatHotkey } from '@/lib/hotkeys'
 import { imageUrl } from '@/lib/media'
 
@@ -13,8 +13,9 @@ interface Props {
   tile: Tile
   display: TileDisplay
   highlight: PlayingHighlight
-  /** 'minimal': one surface color, waveform, title top-left. Only the drawing differs. */
-  tileStyle?: 'colorful' | 'minimal'
+  /** 'minimal': one surface color, waveform, title top-left. 'photo': the same, over the picture. Only the drawing differs. */
+  tileStyle: TileStyle
+  photoTile: PhotoTileSettings
   /** Width of one grid cell, so text and emoji scale with zoom. */
   cellPx: number
   playback?: TilePlayback
@@ -36,7 +37,7 @@ export function fileNameOf(tile: Tile): string {
 }
 
 export function TileButton(props: Props) {
-  const tile = props.tileStyle === 'minimal' ? <MinimalTile {...props} /> : <ColorfulTile {...props} />
+  const tile = props.tileStyle === 'colorful' ? <ColorfulTile {...props} /> : <MinimalTile {...props} />
   if (props.midiBadge === undefined) return tile
   // Mapping mode: wrap the tile so the badge and "waiting" ring sit on top of either style.
   return (
@@ -200,9 +201,10 @@ function waveformPath(peaks: number[]): string {
 /**
  * Calm, uniform tiles: every tile shares one surface and the theme's accent, and
  * every element sits in the same place. The sound's waveform is the texture, and
- * the played part lights up in the highlight color.
+ * the played part lights up in the highlight color. In the 'photo' style the
+ * picture fills the tile behind the waveform, with white text whatever the theme.
  */
-function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, selected, editing, dimmed, onPress, dragProps }: Props) {
+function MinimalTile({ tile, tileStyle, photoTile, display, highlight, cellPx, playback, cuePlaying, selected, editing, dimmed, onPress, dragProps }: Props) {
   const playing = !!playback && !playback.paused
   const paused = !!playback?.paused
   const audio = tile.actions.find((a) => a.type === 'audio')
@@ -215,6 +217,9 @@ function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, s
   const titlePx = clamp(cellPx * 0.078 * big, 10, 24)
   const smallPx = clamp(cellPx * 0.062, 9, 15)
   const clipId = `played-${tile.id}`
+  const behind = tileStyle === 'photo' && display.image && !!tile.image
+  const waveOpacity = behind ? photoTile.wave / 100 : 0.28
+  const textShadow = behind ? '0 1px 2px rgb(0 0 0 / 0.95), 0 0 6px rgb(0 0 0 / 0.8)' : undefined
   const icons = [...new Set(tile.actions.flatMap((a) => (a.type === 'audio' ? [] : [ACTION_ICONS[a.type]])))]
 
   return (
@@ -228,7 +233,8 @@ function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, s
         if (e.key === 'Enter' || e.key === ' ') e.preventDefault()
       }}
       className={[
-        'relative min-h-0 select-none overflow-hidden rounded-lg border border-slate-800 bg-slate-900 text-left',
+        'relative min-h-0 select-none overflow-hidden rounded-lg border border-slate-800 text-left',
+        behind ? 'bg-black' : 'bg-slate-900',
         'transition-[transform,box-shadow] duration-75 hover:border-slate-600 active:scale-[0.98]',
         'focus-visible:ring-2 focus-visible:ring-sky-300',
         SPAN[tile.tileSize],
@@ -242,34 +248,47 @@ function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, s
       aria-label={tile.title}
       {...dragProps}
     >
+      {behind && (
+        <>
+          <img
+            src={imageUrl(tile.image!)}
+            alt=""
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            style={{ opacity: photoTile.image / 100 }}
+          />
+          {/* Darker where the name and length sit, so they read over any picture. */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/60" />
+        </>
+      )}
       {path && (
         <svg className="pointer-events-none absolute inset-x-0 top-[24%] h-[52%] w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-          <path d={path} fill="var(--accent)" opacity={0.28} />
+          <path d={path} fill="var(--accent)" opacity={waveOpacity} />
           {playback && (
             <>
               <clipPath id={clipId}>
                 <rect x="0" y="0" width={Math.min(100, playback.progress * 100)} height="100" />
               </clipPath>
-              <path d={path} fill={paused ? '#fcd34d' : highlight.color} opacity={0.85} clipPath={`url(#${clipId})`} />
+              <path d={path} fill={paused ? '#fcd34d' : highlight.color} opacity={behind ? 0.6 : 0.85} clipPath={`url(#${clipId})`} />
             </>
           )}
         </svg>
       )}
 
-      <div className="pointer-events-none absolute inset-x-2 top-1.5">
+      <div className="pointer-events-none absolute inset-x-2 top-1.5" style={{ textShadow }}>
         {display.title && (
-          <p className="line-clamp-2 font-medium leading-tight text-slate-100" style={{ fontSize: titlePx }}>
+          <p className={`line-clamp-2 font-medium leading-tight ${behind ? 'text-white' : 'text-slate-100'}`} style={{ fontSize: titlePx }}>
             {tile.title}
           </p>
         )}
         {showFile && (
-          <p className="truncate leading-tight text-slate-400" style={{ fontSize: smallPx }}>
+          <p className={`truncate leading-tight ${behind ? 'text-white/80' : 'text-slate-400'}`} style={{ fontSize: smallPx }}>
             {fileName}
           </p>
         )}
       </div>
 
-      {display.image && tile.image ? (
+      {behind ? null : display.image && tile.image ? (
         <img
           src={imageUrl(tile.image)}
           alt=""
@@ -289,8 +308,8 @@ function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, s
         )
       )}
 
-      <div className="pointer-events-none absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1" style={{ fontSize: smallPx }}>
-        <span className="flex min-w-0 gap-0.5 text-slate-400">
+      <div className="pointer-events-none absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1" style={{ fontSize: smallPx, textShadow }}>
+        <span className={`flex min-w-0 gap-0.5 ${behind ? 'text-white/90' : 'text-slate-400'}`}>
           {audio?.loop && <span>⟳</span>}
           {icons.map((icon) => (
             <span key={icon}>{icon}</span>
@@ -304,7 +323,7 @@ function MinimalTile({ tile, display, highlight, cellPx, playback, cuePlaying, s
             {formatHotkey(tile.hotkey)}
           </span>
         )}
-        {length !== null && <span className="shrink-0 tabular-nums text-slate-300">{clipLength(length)}</span>}
+        {length !== null && <span className={`shrink-0 tabular-nums ${behind ? 'text-white' : 'text-slate-300'}`}>{clipLength(length)}</span>}
       </div>
 
       <div className="pointer-events-none absolute right-1.5 top-1.5 flex gap-1 text-[10px] font-bold">

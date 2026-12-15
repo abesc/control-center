@@ -5,6 +5,7 @@ import {
   type IntegrationSettings,
   type Scene,
   type SecondClick,
+  type SoundLights,
   type Tile,
   type TilePlayback,
   type ClickSettings,
@@ -326,6 +327,16 @@ export function TileEditor({
             <input type="checkbox" checked={audio.loop} onChange={(e) => setAudio({ loop: e.target.checked })} className="accent-sky-400" />
             Loop
           </label>
+
+          <div>
+            <span className={label}>Drives the music lights</span>
+            <select className={field} value={audio.lights ?? 'auto'} onChange={(e) => setAudio({ lights: e.target.value as SoundLights })}>
+              <option value="auto">Default (💡 Lights → Music)</option>
+              <option value="always">Always</option>
+              <option value="never">Never</option>
+            </select>
+            <p className="mt-1 text-[11px] text-slate-500">DMX music mode and WLED Sound Sync. Applies from the next play.</p>
+          </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>

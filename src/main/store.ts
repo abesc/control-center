@@ -8,6 +8,7 @@ import {
   type Board,
   type BoardSettings,
   type IntegrationSettings,
+  type CueList,
   type Scene,
   type Tile,
   DEFAULT_BOARD,
@@ -22,6 +23,8 @@ interface PersistedData {
   tiles: Record<string, Tile>
   boards: Record<string, BoardSettings>
   scenes: Scene[]
+  cueLists: CueList[]
+  activeCueListId: string | null
   /** Never sent to the renderer or the remote. */
   secrets: Secrets
 }
@@ -46,6 +49,8 @@ function mergeIntegrations(base: IntegrationSettings, patch?: Partial<Integratio
     ...patch,
     dmx: { ...base.dmx, ...patch?.dmx },
     soundSync: { ...base.soundSync, ...patch?.soundSync },
+    music: { ...base.music, ...patch?.music },
+    flashSafe: { ...base.flashSafe, ...patch?.flashSafe },
     spotify: { ...base.spotify, ...patch?.spotify }
   }
 }
@@ -65,6 +70,7 @@ export function mergeSettings(base: AppSettings, raw?: Partial<AppSettings>): Ap
     remote: { ...base.remote, ...raw?.remote },
     integrations: mergeIntegrations(base.integrations, raw?.integrations),
     normalize: { ...base.normalize, ...raw?.normalize },
+    photoTile: { ...base.photoTile, ...raw?.photoTile },
     mono: { ...base.mono, ...raw?.mono },
     clicks: { ...base.clicks, ...raw?.clicks, modifiers: { ...base.clicks.modifiers, ...raw?.clicks?.modifiers } },
     theme: { ...base.theme, ...raw?.theme },
@@ -74,11 +80,12 @@ export function mergeSettings(base: AppSettings, raw?: Partial<AppSettings>): Ap
   }
 }
 
-/** Tiles, boards and scenes: everything about the board layout except settings. */
+/** Tiles, boards, scenes and cue lists: everything about the board layout except settings. */
 export interface Layout {
   tiles: Record<string, Tile>
   boards: Record<string, BoardSettings>
   scenes: Scene[]
+  cueLists: CueList[]
 }
 
 export interface FileInfo {
@@ -112,6 +119,8 @@ export class Store {
       tiles: {},
       boards: {},
       scenes: [],
+      cueLists: [],
+      activeCueListId: null,
       secrets: {}
     }
     if (!existsSync(this.file)) return empty
@@ -124,6 +133,8 @@ export class Store {
         tiles: raw.tiles ?? {},
         boards: raw.boards ?? {},
         scenes: raw.scenes ?? [],
+        cueLists: raw.cueLists ?? [],
+        activeCueListId: raw.activeCueListId ?? null,
         secrets: raw.secrets ?? {}
       }
     } catch (err) {
@@ -182,7 +193,7 @@ export class Store {
   }
 
   exportLayout(): Layout {
-    return { tiles: this.data.tiles, boards: this.data.boards, scenes: this.data.scenes }
+    return { tiles: this.data.tiles, boards: this.data.boards, scenes: this.data.scenes, cueLists: this.data.cueLists }
   }
 
   /** The whole saved state, secrets included, for a local backup before an import. */
@@ -209,6 +220,8 @@ export class Store {
       this.data.tiles = parts.layout.tiles ?? {}
       this.data.boards = parts.layout.boards ?? {}
       this.data.scenes = parts.layout.scenes ?? []
+      this.data.cueLists = parts.layout.cueLists ?? []
+      this.data.activeCueListId = this.data.cueLists[0]?.id ?? null
     }
     if (parts.libraryPath) this.data.settings.libraryPath = parts.libraryPath
     this.changed()
@@ -248,6 +261,35 @@ export class Store {
 
   deleteScene(id: string): void {
     this.data.scenes = this.data.scenes.filter((sc) => sc.id !== id)
+    this.changed()
+  }
+
+  createCueList(name: string): string {
+    const id = randomUUID()
+    this.data.cueLists.push({ id, name, cues: [], standby: 0 })
+    this.data.activeCueListId = id
+    this.changed()
+    return id
+  }
+
+  updateCueList(id: string, patch: Partial<Omit<CueList, 'id'>>): void {
+    this.data.cueLists = this.data.cueLists.map((l) => {
+      if (l.id !== id) return l
+      const next = { ...l, ...patch }
+      next.standby = Math.max(0, Math.min(next.cues.length, Math.round(next.standby)))
+      return next
+    })
+    this.changed()
+  }
+
+  deleteCueList(id: string): void {
+    this.data.cueLists = this.data.cueLists.filter((l) => l.id !== id)
+    if (this.data.activeCueListId === id) this.data.activeCueListId = this.data.cueLists[0]?.id ?? null
+    this.changed()
+  }
+
+  setActiveCueList(id: string | null): void {
+    this.data.activeCueListId = id
     this.changed()
   }
 
@@ -413,6 +455,8 @@ export class Store {
       remoteUrls,
       spotify: { connected: !!spotify, user: spotify?.user ?? null },
       scenes: this.data.scenes,
+      cueLists: this.data.cueLists,
+      activeCueListId: this.data.cueLists.some((l) => l.id === this.data.activeCueListId) ? this.data.activeCueListId : (this.data.cueLists[0]?.id ?? null),
       imageSearch: this.data.secrets.braveKey ? 'brave' : 'wikimedia'
     }
   }

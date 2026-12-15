@@ -3,7 +3,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
@@ -258,6 +258,18 @@ function registerIpc(): void {
   ipcMain.handle('scene:update', (_e, id: string, patch: Partial<Omit<Scene, 'id'>>) => store.updateScene(id, patch))
   ipcMain.handle('scene:delete', (_e, id: string) => store.deleteScene(id))
   ipcMain.handle('scene:capture', () => integrations.capture())
+
+  // ---- live DMX faders ----
+  ipcMain.handle('dmx:values', () => ({ base: integrations.dmx.current(), out: integrations.dmx.output() }))
+  ipcMain.on('dmx:live', (_e, channels: { channel: number; value: number }[]) => {
+    if (Array.isArray(channels)) integrations.dmx.set(channels, 0)
+  })
+
+  // ---- cue lists ----
+  ipcMain.handle('cuelist:create', (_e, name: string) => store.createCueList(name))
+  ipcMain.handle('cuelist:update', (_e, id: string, patch: Partial<Omit<CueList, 'id'>>) => store.updateCueList(id, patch))
+  ipcMain.handle('cuelist:delete', (_e, id: string) => store.deleteCueList(id))
+  ipcMain.handle('cuelist:setActive', (_e, id: string | null) => store.setActiveCueList(id))
   ipcMain.handle('wled:effects', async (_e, deviceId: string) => {
     try {
       return { effects: await integrations.effects(deviceId) }

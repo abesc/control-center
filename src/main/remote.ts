@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { networkInterfaces } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
-import type { AppState, ClientMessage, PlaybackState, RemoteCommand, ServerMessage } from '@shared/types'
+import { type AppState, type ClientMessage, type PlaybackState, type RemoteCommand, type ServerMessage, cueLabel } from '@shared/types'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -44,7 +44,10 @@ export interface RemoteHooks {
  *   GET|POST /api/trigger/:id fire a tile (Companion "HTTP request" action)
  *   GET|POST /api/fade-all    fade everything out (Fade All time from settings)
  *   GET|POST /api/stop-all    cut everything at once
- *   GET  /api/state           boards and tiles as JSON
+ *   GET|POST /api/go          cue list: fire the standby cue of the active list
+ *   GET|POST /api/cue/next    move standby down one (skip a cue)
+ *   GET|POST /api/cue/previous move standby up one
+ *   GET  /api/state           boards, tiles and the active cue list as JSON
  *
  * Everything except the page itself needs the password: as ?key= on the URL
  * or the X-Control-Key header. WebSocket clients with a wrong key are closed
@@ -140,6 +143,15 @@ export class RemoteServer {
         case 'stopTile':
           if (typeof msg.tileId === 'string') this.hooks.command({ type: msg.type, tileId: msg.tileId })
           break
+        case 'go':
+          this.hooks.command({ type: 'go' })
+          break
+        case 'cueStandby':
+          if (Number.isInteger(msg.index)) this.hooks.command({ type: 'cueStandby', index: msg.index })
+          break
+        case 'cueStep':
+          if (msg.delta === 1 || msg.delta === -1) this.hooks.command({ type: 'cueStep', delta: msg.delta })
+          break
         case 'setMasterVolume':
           this.hooks.setMasterVolume(clamp01(msg.volume))
           break
@@ -192,11 +204,23 @@ export class RemoteServer {
       this.hooks.command({ type: 'stopAll', hard: path === '/api/stop-all' })
       return json(200, { ok: true })
     }
+    if (path === '/api/go') {
+      this.hooks.command({ type: 'go' })
+      return json(200, { ok: true })
+    }
+    if (path === '/api/cue/next' || path === '/api/cue/previous') {
+      this.hooks.command({ type: 'cueStep', delta: path === '/api/cue/next' ? 1 : -1 })
+      return json(200, { ok: true })
+    }
     if (path === '/api/state') {
-      const { boards, tiles } = this.hooks.getState()
+      const { boards, tiles, cueLists, activeCueListId } = this.hooks.getState()
+      const list = cueLists.find((l) => l.id === activeCueListId)
       return json(200, {
         boards: boards.map((b) => ({ id: b.id, label: b.label, tileIds: b.tileIds })),
-        tiles: Object.values(tiles).map((t) => ({ id: t.id, title: t.title, path: t.path }))
+        tiles: Object.values(tiles).map((t) => ({ id: t.id, title: t.title, path: t.path })),
+        cueList: list
+          ? { id: list.id, name: list.name, standby: list.standby, cues: list.cues.map((c) => ({ id: c.id, label: cueLabel(c, tiles) })) }
+          : null
       })
     }
     json(404, { error: 'not found' })

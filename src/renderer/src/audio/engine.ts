@@ -2,11 +2,13 @@ import {
   type AudioAction,
   type ClickMode,
   type ClickSettings,
+  type MusicLightsSettings,
   type PlaybackState,
   type SoundFrame,
   type Tile,
   type TimedCue,
   DEFAULT_SETTINGS,
+  drivesLights,
   effectiveSecondClick,
   levelGainDb,
   trimOf
@@ -35,6 +37,64 @@ function ramp(param: AudioParam, ctx: AudioContext, to: number, ms: number): voi
   param.cancelScheduledValues(now)
   param.setValueAtTime(param.value, now)
   param.linearRampToValueAtTime(to, now + Math.max(ms, 1) / 1000)
+}
+
+/** A whole file's waveform, readable at any zoom (the trim timeline). */
+export interface WaveView {
+  durationSec: number
+  /** Lowest and highest sample in each of n equal slices of [from, to] seconds: min0, max0, min1, max1… (-1..1). */
+  range(from: number, to: number, n: number): Float32Array
+}
+
+/** Samples per entry in the precomputed min/max table; closer zooms read the samples themselves. */
+const WAVE_BLOCK = 64
+
+function waveView(buf: AudioBuffer): WaveView {
+  const channels = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c))
+  const blocks = Math.ceil(buf.length / WAVE_BLOCK)
+  const lows = new Float32Array(blocks)
+  const highs = new Float32Array(blocks)
+  for (const data of channels) {
+    for (let b = 0, i = 0; b < blocks; b++) {
+      let lo = lows[b]
+      let hi = highs[b]
+      for (const end = Math.min(data.length, i + WAVE_BLOCK); i < end; i++) {
+        if (data[i] < lo) lo = data[i]
+        if (data[i] > hi) hi = data[i]
+      }
+      lows[b] = lo
+      highs[b] = hi
+    }
+  }
+  return {
+    durationSec: buf.duration,
+    range(from, to, n) {
+      const out = new Float32Array(n * 2)
+      const step = ((to - from) * buf.sampleRate) / n
+      const coarse = step >= WAVE_BLOCK * 2
+      const per = coarse ? WAVE_BLOCK : 1
+      const length = coarse ? blocks : buf.length
+      for (let k = 0; k < n; k++) {
+        const first = from * buf.sampleRate + k * step
+        const a = Math.max(0, Math.floor(first / per))
+        // One extra entry, so neighbouring slices meet and the line has no gaps.
+        const z = Math.min(length, Math.floor((first + step) / per) + (coarse ? 1 : 2))
+        if (a >= z) continue
+        let lo = Infinity
+        let hi = -Infinity
+        for (const low of coarse ? [lows] : channels) {
+          const high = coarse ? highs : low
+          for (let i = a; i < z; i++) {
+            if (low[i] < lo) lo = low[i]
+            if (high[i] > hi) hi = high[i]
+          }
+        }
+        out[k * 2] = lo
+        out[k * 2 + 1] = hi
+      }
+      return out
+    }
+  }
 }
 
 interface Region {
@@ -123,6 +183,11 @@ class Voice {
     const len = this.regionEnd - this.regionStart
     if (this.loop && len > 0 && p >= this.regionEnd) p = this.regionStart + ((p - this.regionStart) % len)
     return Math.min(p, this.regionEnd)
+  }
+
+  /** Also feed this voice (after its fades and volume) to the light analysis. */
+  tap(node: AudioNode): void {
+    this.gain.connect(node)
   }
 
   start(fadeInMs: number, fromSec?: number): void {
@@ -300,14 +365,16 @@ export class AudioEngine {
     }
     this.buses = { main: bus(), cue: bus() }
 
-    // Analyse the room mix before master volume, so the lights follow the
+    // Analyse the sounds that drive the lights, after their own fades and
+    // volume but before board and master volume, so the lights follow the
     // music even when the room level is turned down.
+    this.lightsBus = this.buses.main.ctx.createGain()
     const a = this.buses.main.ctx.createAnalyser()
     a.fftSize = 2048
     a.smoothingTimeConstant = 0.55
     a.minDecibels = -90
     a.maxDecibels = -20
-    this.buses.main.mix.connect(a)
+    this.lightsBus.connect(a)
     this.analyser = a
     this.freq = new Uint8Array(a.frequencyBinCount)
     this.wave = new Float32Array(a.fftSize)
@@ -318,6 +385,9 @@ export class AudioEngine {
   // ---- clock: timed cues and sound analysis ---------------------------------
 
   private analyser: AnalyserNode
+  /** Sum of the voices that drive the lights (see drivesLights). */
+  private lightsBus: GainNode
+  private lightsSounds: MusicLightsSettings['sounds'] = 'all'
   private freq: Uint8Array<ArrayBuffer>
   private wave: Float32Array<ArrayBuffer>
   private freqDb: Float32Array<ArrayBuffer>
@@ -326,17 +396,20 @@ export class AudioEngine {
   private lastPeak = 0
   private cueListeners = new Set<(tileId: string, cue: TimedCue) => void>()
   private frameListener: ((frame: SoundFrame) => void) | null = null
-  private soundGain = 1
 
   onCue(cb: (tileId: string, cue: TimedCue) => void): () => void {
     this.cueListeners.add(cb)
     return () => this.cueListeners.delete(cb)
   }
 
-  /** Receive a sound frame every tick (for WLED sound sync); null turns analysis off. */
-  setSoundFrameListener(cb: ((frame: SoundFrame) => void) | null, gain = 1): void {
+  /** Receive a sound frame every tick (WLED Sound Sync, DMX music mode); null turns analysis off. */
+  setSoundFrameListener(cb: ((frame: SoundFrame) => void) | null): void {
     this.frameListener = cb
-    this.soundGain = gain
+  }
+
+  /** Which sounds drive the lights; applies to sounds started from now on. */
+  setLightsSounds(sounds: MusicLightsSettings['sounds']): void {
+    this.lightsSounds = sounds
   }
 
   private tick(): void {
@@ -367,7 +440,8 @@ export class AudioEngine {
     a.getByteFrequencyData(this.freq)
     a.getFloatTimeDomainData(this.wave)
     const binHz = a.context.sampleRate / a.fftSize
-    const g = this.soundGain
+    // Sensitivity is applied in main, separately for WLED and for DMX.
+    const g = 1
 
     const fft: number[] = []
     for (let b = 0; b < 16; b++) {
@@ -588,8 +662,14 @@ export class AudioEngine {
     await this.start(tile, action, boardId, output)
   }
 
-  /** fromSec set: an audition from that point in the whole file, ignoring trim and loop. */
-  private async start(tile: Tile, action: AudioAction, boardId: string, output: Output, fromSec?: number): Promise<void> {
+  /**
+   * fromSec set: an audition from that point in the whole file, ignoring trim
+   * and loop. With until, it stops there, with that end fade.
+   */
+  private async start(
+    tile: Tile, action: AudioAction, boardId: string, output: Output,
+    fromSec?: number, until?: { sec: number; endFadeMs: number }
+  ): Promise<void> {
     const audition = fromSec !== undefined
     const bus = this.buses[output]
     const key = `${tile.id}|${output}`
@@ -607,11 +687,12 @@ export class AudioEngine {
     const voice = new Voice(
       tile.id, output, bus.ctx, destination, this.gainFor(tile, action), audition ? false : action.loop, buffer, mediaUrl(tile.path),
       (() => {
-        if (audition) return { start: 0, end: null, endFadeMs: 0 }
+        if (audition) return { start: 0, end: until?.sec ?? null, endFadeMs: until?.endFadeMs ?? 0 }
         const [start, end] = trimOf(action)
         return { start, end, endFadeMs: action.endFadeMs ?? 0 }
       })()
     )
+    if (output === 'main' && !audition && drivesLights(tile, this.lightsSounds)) voice.tap(this.lightsBus)
     voice.onEnded = () => {
       this.voices.delete(voice)
       this.changed()
@@ -623,14 +704,19 @@ export class AudioEngine {
 
   /**
    * Audition a tile from a point in the file on the cue output (headphones),
-   * replacing any preview of it already playing. Used by the trim editor.
+   * replacing any preview of it already playing. Used by the trim editors.
    */
-  async previewFrom(tileId: string, fromSec: number): Promise<void> {
+  async previewFrom(tileId: string, fromSec: number, until?: { sec: number; endFadeMs: number }): Promise<void> {
     const tile = this.tiles[tileId]
     const action = tile && audioAction(tile)
     if (!tile || !action) return
     this.voicesFor(tileId, 'cue').forEach((v) => v.fadeOut(DECLICK_MS))
-    await this.start(tile, action, '', 'cue', fromSec)
+    await this.start(tile, action, '', 'cue', fromSec, until)
+  }
+
+  /** Where a preview is in the file right now (finer than the polled playback state); null when it isn't playing. */
+  previewPosition(tileId: string): number | null {
+    return this.voicesFor(tileId, 'cue')[0]?.positionSec ?? null
   }
 
   /** Now-playing controls act on the room output. */
@@ -654,6 +740,14 @@ export class AudioEngine {
   stopPreview(tileId: string): void {
     this.voicesFor(tileId, 'cue').forEach((v) => v.fadeOut(DECLICK_MS))
     this.changed()
+  }
+
+  /**
+   * A waveform that can be read at any zoom. It holds the decoded audio, so
+   * it isn't cached here: whoever shows it keeps it only while it's on screen.
+   */
+  async waveView(tile: Tile): Promise<WaveView> {
+    return waveView(await this.decodeForAnalysis(tile))
   }
 
   private waveforms = new Map<string, Promise<{ peaks: number[]; durationSec: number }>>()

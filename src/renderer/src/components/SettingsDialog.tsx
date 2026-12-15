@@ -13,6 +13,7 @@ import {
   type PlayingHighlight,
   highlightShadow,
   type TileDisplay,
+  type TileStyle,
   type IntegrationSettings,
   type OutletDevice,
   type OutletKind,
@@ -211,7 +212,7 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
 // ---- Appearance ----------------------------------------------------------------
 
 function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
-  const { theme, tileDisplay } = state.settings
+  const { theme, tileDisplay, photoTile } = state.settings
   const setTheme = (patch: Partial<typeof theme>): void => void api.updateSettings({ theme: { ...theme, ...patch } })
   const setDisplay = (patch: Partial<TileDisplay>): void => void api.updateSettings({ tileDisplay: { ...tileDisplay, ...patch } })
 
@@ -260,7 +261,8 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
           {(
             [
               ['colorful', 'Colorful', 'Each tile in its own color, pictures full size'],
-              ['minimal', 'Minimal', 'One calm color, waveforms, everything in the same place']
+              ['minimal', 'Minimal', 'One calm color, waveforms, everything in the same place'],
+              ['photo', 'Photo + waveform', 'Like Minimal, with the picture filling the tile behind the waveform']
             ] as const
           ).map(([value, name, desc]) => (
             <button
@@ -270,7 +272,7 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
               onClick={() => void api.updateSettings({ tileStyle: value })}
               className={`flex items-center gap-3 rounded-lg border p-3 text-left ${state.settings.tileStyle === value ? 'border-sky-400 bg-slate-900' : 'border-slate-700 hover:border-slate-500'}`}
             >
-              <StylePreview minimal={value === 'minimal'} />
+              <StylePreview style={value} />
               <span>
                 <span className="block text-sm font-medium">{name}</span>
                 <span className="block text-xs text-slate-400">{desc}</span>
@@ -278,6 +280,29 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
             </button>
           ))}
         </div>
+        {state.settings.tileStyle === 'photo' && (
+          <div className="grid grid-cols-2 gap-4">
+            {(
+              [
+                ['image', 'Picture strength'],
+                ['wave', 'Waveform strength']
+              ] as const
+            ).map(([key, text]) => (
+              <label key={key} className="text-sm">
+                {text} · {photoTile[key]}%
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={photoTile[key]}
+                  onChange={(e) => void api.updateSettings({ photoTile: { ...photoTile, [key]: Number(e.target.value) } })}
+                  className="mt-1 w-full accent-sky-400"
+                />
+              </label>
+            ))}
+          </div>
+        )}
         <p className={hint}>Only the look changes. Tile colors, pictures and names are kept, so you can switch back any time.</p>
         <div className="flex items-center gap-3">
           <span className="text-sm text-slate-300">Spacing</span>
@@ -329,7 +354,7 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
 function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi: MidiApi }) {
   const m = state.settings.midi
   const set = (patch: Partial<typeof m>): void => void api.updateSettings({ midi: { ...m, ...patch } })
-  const learnRow = (target: 'stopAll' | 'fadeAll' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
+  const learnRow = (target: 'stopAll' | 'fadeAll' | 'go' | 'cuePrevious' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
     const isLearning = midi.learning?.kind === target
     const b = m[target]
     return (
@@ -374,6 +399,8 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
             <h3 className="text-sm font-semibold">Controls</h3>
             {learnRow('fadeAll', 'Fade all', 'pad or button')}
             {learnRow('stopAll', 'Stop all', 'pad or button')}
+            {learnRow('go', 'Cue list GO', 'pad or button')}
+            {learnRow('cuePrevious', 'Previous cue', 'pad or button')}
             {learnRow('masterVolume', 'Master volume', 'fader or knob')}
             {learnRow('cueVolume', 'Cue volume', 'fader or knob')}
             <p className={hint}>
@@ -518,13 +545,17 @@ function AppVolumeSection({ state, api, midi }: { state: AppState; api: DesktopA
 }
 
 /** Three tiny tiles that show what a style looks like. */
-function StylePreview({ minimal }: { minimal: boolean }) {
+function StylePreview({ style }: { style: TileStyle }) {
   const colors = ['#b91c1c', '#047857', '#6d28d9']
   return (
     <span className="flex shrink-0 gap-1" aria-hidden>
       {colors.map((c, i) =>
-        minimal ? (
-          <span key={c} className="relative h-9 w-11 overflow-hidden rounded border border-slate-700 bg-slate-900">
+        style !== 'colorful' ? (
+          <span
+            key={c}
+            className="relative h-9 w-11 overflow-hidden rounded border border-slate-700 bg-slate-900"
+            style={style === 'photo' ? { background: `linear-gradient(160deg, ${c}, #facc15 45%, #1e293b 46%)` } : undefined}
+          >
             <span className="absolute left-1 top-0.5 h-1 w-5 rounded-full bg-slate-300" />
             <svg className="absolute inset-x-0 top-3 h-4 w-full" viewBox="0 0 20 10" preserveAspectRatio="none">
               <path d={['M0,5 L3,3 L6,6 L9,2 L12,7 L15,4 L20,5 L15,6 L12,3 L9,8 L6,4 L3,7 L0,5Z', 'M0,5 L4,2 L8,4 L12,1 L16,5 L20,5 L16,5 L12,9 L8,6 L4,8 L0,5Z', 'M0,5 L5,4 L10,1 L15,4 L20,5 L15,6 L10,9 L5,6 L0,5Z'][i]} fill="var(--accent)" opacity={0.5} />
@@ -777,7 +808,8 @@ function TestButton({ run }: { run: () => Promise<string | null> }) {
 }
 
 function LightingTab({ integrations, set, api }: TabProps) {
-  const { dmx, wled, soundSync } = integrations
+  const { dmx, wled, soundSync, flashSafe } = integrations
+  const setSafe = (patch: Partial<IntegrationSettings['flashSafe']>): void => set({ flashSafe: { ...flashSafe, ...patch } })
   const setSync = (patch: Partial<IntegrationSettings['soundSync']>): void => set({ soundSync: { ...soundSync, ...patch } })
   const setDmx = (patch: Partial<IntegrationSettings['dmx']>): void => set({ dmx: { ...dmx, ...patch } })
   const setWled = (list: WledDevice[]): void => set({ wled: list })
@@ -785,6 +817,28 @@ function LightingTab({ integrations, set, api }: TabProps) {
 
   return (
     <>
+      <section className={`flex flex-col gap-3 rounded-lg border p-3 ${flashSafe.enabled ? 'border-amber-500 bg-amber-950/30' : 'border-slate-800'}`}>
+        <h3 className="text-sm font-semibold">🛡 Flash-safe mode (for light-sensitive people)</h3>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={flashSafe.enabled} onChange={(e) => setSafe({ enabled: e.target.checked })} className="accent-amber-400" />
+          No flashing or sudden light changes
+        </label>
+        <div className="w-60">
+          <span className={label}>Fastest change (full off ↔ full on)</span>
+          <select className={field} value={flashSafe.rampMs} onChange={(e) => setSafe({ rampMs: Number(e.target.value) })}>
+            <option value={1000}>1 second</option>
+            <option value={2000}>2 seconds</option>
+            <option value={3000}>3 seconds</option>
+          </select>
+        </div>
+        <p className={hint}>
+          When on, every DMX light fades instead of jumping, whatever asks for the change (faders, scenes, cues, music mode), and strobe
+          channels stay at 0. Music mode swells instead of flashing, and color steps come at most every 2 seconds. WLED changes fade too,
+          WLED Sound Sync sends smoothed levels with no beats, and strobing WLED effects (Strobe, Blink, Lightning…) in tile actions become
+          solid color. WLED presets and the effect running on the strip itself can't be checked, so pick calm ones (Solid, Breathe, Colorloop).
+        </p>
+      </section>
+
       <section className="flex flex-col gap-3">
         <h3 className="text-sm font-semibold">💡 DMX</h3>
         <label className="flex items-center gap-2 text-sm">
@@ -819,6 +873,12 @@ function LightingTab({ integrations, set, api }: TabProps) {
           <TestButton run={() => api.testAction({ type: 'dmx', channels: range(1, 512, 0), fadeMs: 300 })} />
           <span className="text-xs text-slate-500">blackout</span>
         </div>
+        <p className={hint}>
+          {(dmx.fixtures ?? []).length
+            ? `${dmx.fixtures.length} light${dmx.fixtures.length === 1 ? '' : 's'} set up. `
+            : 'No lights set up yet. '}
+          Add your lights and move them live with 💡 Lights in the top bar, then save looks as scenes.
+        </p>
       </section>
 
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">

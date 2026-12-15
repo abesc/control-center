@@ -25,11 +25,15 @@ The builds aren't code-signed yet, so the first launch needs one extra click:
 - **Now playing:** a timeline for each long sound that's playing, so you can jump ahead, pause or stop.
 - **Two outputs:** the room (main) and headphones (cue) for previewing.
 - **Fade All and Stop All:** Fade All (or the ` key) fades every sound out over a time you set; Stop All (or Esc) cuts at once.
+- **Cue list:** line up sounds and lighting changes in running order, then press GO (or Space while the list is open). Cues can fade or cut what's playing, and can GO the next cue on their own, after a wait or when their sound ends. GO also works from the tablet, a MIDI pad, or Companion (`/api/go`, `/api/cue/next`, `/api/cue/previous`).
 - **Tablet remote and Bitfocus Companion:** open the address shown in Settings → Remote on any device on the same network. The password defaults to `123`.
+- **Trim timeline:** Edit → ✂ Trim sounds opens a wide, zoomable waveform. Click tiles one after another to trim them to the millisecond; the files aren't changed.
 - **USB MIDI:** "learn" a pad for any tile. Map stop-all and volume faders, and pads can light up while their sound plays.
 - **Lights and more:**
   - DMX (Art-Net or sACN)
   - WLED, including music sync through WLED's audio-reactive effects
+  - DMX music mode: chosen lights follow the music (follow, pulse, color step or spectrum), with no microphone
+  - Flash-safe mode for light-sensitive people: no flashing, strobes or sudden changes
   - Shelly, Tasmota, Kasa and Sonoff outlets
   - Spotify
   - Scenes that save and recall a lighting setup

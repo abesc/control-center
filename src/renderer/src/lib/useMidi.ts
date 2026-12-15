@@ -8,6 +8,8 @@ export type MidiLearnTarget =
   | { kind: 'tile'; tileId: string }
   | { kind: 'stopAll' }
   | { kind: 'fadeAll' }
+  | { kind: 'go' }
+  | { kind: 'cuePrevious' }
   | { kind: 'appVolume'; id: string }
   | { kind: 'appMute'; id: string }
   | { kind: 'masterVolume' }
@@ -27,6 +29,8 @@ interface Options {
   trigger: (tileId: string) => void
   /** hard: cut at once (Stop All); otherwise fade (Fade All). */
   stopAll: (hard?: boolean) => void
+  /** Cue list: GO, or step standby back one. */
+  cueCommand: (cmd: 'go' | 'previous') => void
   /** Called after a tile is given a pad or key (mapping mode uses it to move on). */
   onTileLearned?: (tileId: string) => void
 }
@@ -41,13 +45,13 @@ export function shortMidi(b: MidiBinding): string {
   return b.kind === 'note' ? `${NOTE_NAMES[b.number % 12]}${Math.floor(b.number / 12) - 1} · ${b.number}` : `CC ${b.number}`
 }
 
-export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned }: Options) {
+export function useMidi({ api, state, playback, trigger, stopAll, cueCommand, onTileLearned }: Options) {
   const [access, setAccess] = useState<MIDIAccess | null>(null)
   const [devices, setDevices] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [learning, setLearning] = useState<MidiLearnTarget | null>(null)
-  const latest = useRef({ state, trigger, stopAll, learning, api, onTileLearned })
-  latest.current = { state, trigger, stopAll, learning, api, onTileLearned }
+  const latest = useRef({ state, trigger, stopAll, cueCommand, learning, api, onTileLearned })
+  latest.current = { state, trigger, stopAll, cueCommand, learning, api, onTileLearned }
   const ccValues = useRef(new Map<string, number>())
 
   const enabled = state?.settings.midi.enabled ?? false
@@ -87,7 +91,7 @@ export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned 
       const isCC = status === 0xb0
       if (!isNoteOn && !isCC) return
       const binding: MidiBinding = { kind: isCC ? 'cc' : 'note', channel, number, device }
-      const { state: st, trigger: fire, stopAll: stop, learning: learn, api: a, onTileLearned: learned } = latest.current
+      const { state: st, trigger: fire, stopAll: stop, cueCommand: cue, learning: learn, api: a, onTileLearned: learned } = latest.current
       if (!st) return
 
       if (learn) {
@@ -139,6 +143,8 @@ export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned 
       for (const c of m.appControls) if (c.mute && sameMidiControl(c.mute, binding)) void a.toggleAppMute(c.bundleId)
       if (m.stopAll && sameMidiControl(m.stopAll, binding)) return stop(true)
       if (m.fadeAll && sameMidiControl(m.fadeAll, binding)) return stop(false)
+      if (m.go && sameMidiControl(m.go, binding)) return cue('go')
+      if (m.cuePrevious && sameMidiControl(m.cuePrevious, binding)) return cue('previous')
       for (const tile of Object.values(st.tiles)) {
         if (tile.midi && sameMidiControl(tile.midi, binding)) fire(tile.id)
       }

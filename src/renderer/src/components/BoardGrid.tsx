@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { type Board, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay, type TileSpacing, TILE_GAP_RATIO } from '@shared/types'
+import { type Board, type PhotoTileSettings, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay, type TileSpacing, type TileStyle, TILE_GAP_RATIO } from '@shared/types'
 import { TileButton } from './TileButton'
 import { looksLikeImageDrag } from '@/lib/imageDrop'
 
@@ -7,7 +7,7 @@ import { looksLikeImageDrag } from '@/lib/imageDrop'
 const MIN_GAP_PX = 4
 const MAX_GAP_PX = 32
 /** Row height as a share of column width. Minimal tiles are wider than tall, like a clip strip. */
-const ROW_RATIO = { colorful: 0.78, minimal: 0.62 }
+const ROW_RATIO = { colorful: 0.78, minimal: 0.62, photo: 0.62 }
 /** How long tiles take to slide into their new places while dragging. */
 const SLIDE_MS = 180
 
@@ -22,6 +22,9 @@ function arrayMove(list: string[], fromId: string, toId: string): string[] {
   return next
 }
 
+/** Drag data type for a tile dragged into the cue list. */
+export const CUE_TILE_MIME = 'application/x-cc-tile'
+
 interface Props {
   board: Board
   tiles: Record<string, Tile>
@@ -31,10 +34,13 @@ interface Props {
   columns: number | { minTilePx: number }
   displayDefaults: TileDisplay
   highlight: PlayingHighlight
-  tileStyle: 'colorful' | 'minimal'
+  tileStyle: TileStyle
+  photoTile: PhotoTileSettings
   spacing: TileSpacing
   editing?: boolean
   selectedId?: string | null
+  /** Keep the selected tile on screen when something other than a click picks it (the trim timeline's Next). */
+  followSelected?: boolean
   onPress: (tileId: string, e: React.PointerEvent) => void
   onReorder?: (order: string[]) => void
   /** Edit mode: show hidden tiles (faded) so they can be unhidden. */
@@ -48,9 +54,11 @@ interface Props {
   midiMapping?: { labelFor: (tile: Tile) => string; armedId: string | null }
   /** Edit mode: a picture dragged in from a browser or the desktop, dropped on a tile. */
   onDropImage?: (tileId: string, dt: DataTransfer) => void
+  /** Tiles drag into the cue list (and don't play) while this is on. */
+  cueDrag?: boolean
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage, midiMapping, showHidden, morphRef }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, photoTile, spacing, editing, selectedId, followSelected, onPress, onReorder, onDropImage, midiMapping, showHidden, morphRef, cueDrag }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -125,6 +133,11 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
     positions.current = next
     lastOrderKey.current = orderKey
   }, [orderKey, cols, gapPx, rowPx])
+
+  useEffect(() => {
+    const i = followSelected && selectedId ? order.indexOf(selectedId) : -1
+    if (i >= 0) gridRef.current?.children[i]?.scrollIntoView({ block: 'nearest' })
+  }, [followSelected, selectedId])
 
   /**
    * Which tile slot the pointer is over, by the grid's final layout (offsets
@@ -239,6 +252,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               display={tiles[id].display ?? displayDefaults}
               highlight={highlight}
               tileStyle={tileStyle}
+              photoTile={photoTile}
               midiBadge={midiMapping ? midiMapping.labelFor(tiles[id]) : undefined}
               armed={midiMapping?.armedId === id}
               cellPx={cellPx}
@@ -246,7 +260,7 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               cuePlaying={!!cuePlayback?.[id]}
               selected={selectedId === id || imageOver === id}
               dimmed={dragId === id || !!tiles[id].hidden}
-              editing={editing}
+              editing={editing || cueDrag}
               onPress={(e) => onPress(id, e)}
               dragProps={
                 editing && onReorder
@@ -281,7 +295,15 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
                         else onDropImage?.(id, e.dataTransfer)
                       }
                     }
-                  : undefined
+                  : cueDrag
+                    ? {
+                        draggable: true,
+                        onDragStart: (e) => {
+                          e.dataTransfer.effectAllowed = 'copy'
+                          e.dataTransfer.setData(CUE_TILE_MIME, id)
+                        }
+                      }
+                    : undefined
               }
             />
           ))}

@@ -2,13 +2,17 @@ import { Fragment, useEffect, useState } from 'react'
 import {
   type DeviceAction,
   type DmxAction,
+  type Fixture,
   type IntegrationSettings,
+  type MusicStyle,
   type Scene,
   type SpotifyCommand,
   type SwitchState,
   type WledMode,
   ACTION_ICONS,
-  ACTION_LABELS
+  ACTION_LABELS,
+  MUSIC_STYLE_LABELS,
+  describeDmxChannel
 } from '@shared/types'
 import { NumberInput, TextInput } from './Field'
 
@@ -36,6 +40,8 @@ export function newAction(type: DeviceAction['type'], integrations: IntegrationS
       return { type, deviceId: integrations.outlets[0]?.id ?? '', state: 'toggle' }
     case 'spotify':
       return { type, command: 'play', uri: '', volume: 50 }
+    case 'music':
+      return { type, state: 'on', style: null }
   }
 }
 
@@ -127,7 +133,7 @@ export function ActionEditor({ action, integrations, scenes, onChange, onRemove,
           ) : (
             <p className="text-xs text-amber-400">No scenes yet. Make one with the Scenes button at the top.</p>
           ))}
-        {action.type === 'dmx' && <DmxFields action={action} onChange={onChange} />}
+        {action.type === 'dmx' && <DmxFields action={action} fixtures={integrations.dmx.fixtures ?? []} onChange={onChange} />}
         {action.type === 'wled' && (
           <>
             <DevicePicker
@@ -168,6 +174,22 @@ export function ActionEditor({ action, integrations, scenes, onChange, onRemove,
             {action.mode !== 'preset' && (
               <NumberField label="Fade (ms)" min={0} step={100} value={action.fadeMs} onChange={(fadeMs) => onChange({ ...action, fadeMs })} />
             )}
+          </>
+        )}
+        {action.type === 'music' && (
+          <>
+            <select className={field} value={action.state} onChange={(e) => onChange({ ...action, state: e.target.value as SwitchState })}>
+              <option value="on">Turn music mode on</option>
+              <option value="off">Turn music mode off</option>
+              <option value="toggle">Toggle music mode</option>
+            </select>
+            {action.state !== 'off' && (
+              <select className={field} value={action.style ?? ''} onChange={(e) => onChange({ ...action, style: (e.target.value || null) as MusicStyle | null })}>
+                <option value="">Keep the current style</option>
+                {Object.entries(MUSIC_STYLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            )}
+            <p className="text-xs text-slate-500">Lights that follow the music are chosen in 💡 Lights → Music.</p>
           </>
         )}
         {action.type === 'outlet' && (
@@ -251,7 +273,7 @@ function EffectPicker({
   )
 }
 
-function DmxFields({ action, onChange }: { action: DmxAction; onChange: (a: DmxAction) => void }) {
+function DmxFields({ action, fixtures, onChange }: { action: DmxAction; fixtures: Fixture[]; onChange: (a: DmxAction) => void }) {
   const set = (i: number, patch: Partial<DmxAction['channels'][number]>): void =>
     onChange({ ...action, channels: action.channels.map((c, j) => (j === i ? { ...c, ...patch } : c)) })
   return (
@@ -263,7 +285,10 @@ function DmxFields({ action, onChange }: { action: DmxAction; onChange: (a: DmxA
         {action.channels.map((c, i) => (
           <Fragment key={i}>
             <NumberInput min={1} max={512} className={field} value={c.channel} onCommit={(channel) => set(i, { channel })} aria-label="Channel" />
-            <NumberInput min={0} max={255} className={field} value={c.value} onCommit={(value) => set(i, { value })} aria-label="Value" />
+            <span className="flex flex-col">
+              <NumberInput min={0} max={255} className={field} value={c.value} onCommit={(value) => set(i, { value })} aria-label="Value" />
+              {describeDmxChannel(fixtures, c.channel) && <span className="mt-0.5 truncate text-[10px] text-slate-500">{describeDmxChannel(fixtures, c.channel)}</span>}
+            </span>
             <button
               onClick={() => onChange({ ...action, channels: action.channels.filter((_, j) => j !== i) })}
               className="px-1 text-slate-500 hover:text-slate-200"

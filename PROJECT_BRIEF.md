@@ -68,7 +68,7 @@ A soundboard and show-control app that runs on a second laptop beside the one ru
 - **Stack:** Electron + TypeScript + React 19 + Tailwind 4 (electron-vite). The tablet remote reuses the board components.
 - **Audio formats:** anything Chromium decodes: MP3, WAV, OGG/Opus, M4A/AAC, FLAC, WebM.
 - **Cue output:** yes. A separate cue device, for headphones; alt-click a tile to preview it there.
-- **v1 includes:** stop all (Esc fades, Shift+Esc cuts), per-tile hotkeys, tile, board, master and cue volumes, and the tablet remote.
+- **v1 includes:** stop all (now: Esc cuts, the ` key fades), per-tile hotkeys, tile, board, master and cue volumes, and the tablet remote.
 - **FreeShow:** no link in v1. A FreeShow trigger fits the action model later.
 - **Boards are folders** in the library. Tags on boards add a second way to organize them.
 - **Remote password:** on by default (`123`). Change it under Settings → Remote.
@@ -82,8 +82,9 @@ A soundboard and show-control app that runs on a second laptop beside the one ru
   - Scenes capture and recall DMX and WLED looks, plus outlets and Spotify.
   - Timed cues sit on a track's timeline.
   - Music sync uses WLED's own UDP Sound Sync, fed from Control Center's audio. We chose this over streaming pixels (DDP) from Control Center; that can come later.
+  - DMX music mode (built): the same analysis drives chosen DMX lights (follow, pulse, color step, spectrum) through the Pknight Art-Net node, as an overlay on the fader levels.
 - **Sonoff:** DIY/LAN mode is supported, and Tasmota-flashed Sonoffs work as Tasmota. Stock eWeLink-only firmware is not supported.
-- **Not built:** a cue list with a GO button.
+- **Cue list (2026-11-26):** built. Named lists of cues, each a tile's sound and/or device actions, with stop-others, auto-GO (after start or after the sound ends, plus a wait) and operator notes. GO from the panel, Space, the tablet, MIDI or Companion.
 - **Round 5 (2026-11-18):**
   - Tile display toggles, zoom, USB MIDI, color themes, and hiding boards.
   - Windows support, with installers built by GitHub Actions into Releases. The repo is private, under abesc.
