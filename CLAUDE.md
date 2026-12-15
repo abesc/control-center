@@ -59,11 +59,13 @@ Electron + TypeScript + React 19 + Tailwind 4, built with electron-vite.
   - `DmxOutput.advance()` limits every channel on the wire to a full swing per `rampMs` (default 1 s), whatever asked for the change, and holds patched `strobe` channels at 0. `output()` returns these limited values.
   - Music mode steps colors at most every 2 s. WLED actions fade over at least `rampMs`, and color-mode effects whose names match `FLASHING_EFFECT` (strobe, blink, lightning…) become solid. WLED Sound Sync sends smoothed levels with no peaks. WLED presets, captured states and the strip's own running effect aren't checked.
 - **Custom tiles** (`tile.boardId` set) have no sound file and exist for device actions. Boards made in the app have `created: true` and also create a folder in the library.
+- **Copying a tile to another board** (Edit mode: drag it onto a board in the sidebar, or Copy to board… in the editor; `tile:copy`): `Library.copyTo` copies the sound into that board's folder (hidden temp name, then a rename; never overwrites), then `Store.addTileCopy` adds the tile by its new path before the watcher reports the file. Settings are copied except the hotkey and MIDI pad.
 - The remote server and Companion API need `settings.remote.password` (default `123`), sent as `?key=` or the `X-Control-Key` header. WebSocket clients with a wrong key are closed with code 4001. `remoteState()` in main blanks the password before state goes to the remote.
 - Values a user types go through `TextInput`/`NumberInput` (`components/Field.tsx`). A plain controlled input drops keystrokes during the IPC round trip.
 - **Trim** is non-destructive: `AudioAction.trimStartSec` / `trimEndSec` / `endFadeMs`. Positions and cue times are in file seconds; `TilePlayback.progress` and `durationSec` are relative to the trimmed part. A voice is source → `env` (fades, scheduled end fade) → `gain` (tile volume × auto-level), so a volume change never cancels a fade. Auditions (`previewFrom`, from the trim editor) play the whole file on the cue output.
+- **Tile editor** (`TileEditor`) is a fixed-height dock along the bottom, with the Edit bar (`BoardSettingsBar`) under it, so the board keeps its width and tiles don't move. The Lights dock is hidden while it's open, and the board scrolls the selected tile into view.
 - **Trim timeline** (`components/TrimDock.tsx`, Edit → ✂ Trim sounds): a zoomable waveform dock for trimming many tiles.
-  - While it's open (`trimming` in `DesktopApp`), clicking a tile loads it in the dock, the side editor, Edit bar and Lights dock are hidden, and tiles don't reorder.
+  - While it's open (`trimming` in `DesktopApp`), clicking a tile loads it in the dock, the tile editor, Edit bar and Lights dock are hidden, and tiles don't reorder.
   - `AudioEngine.waveView()` gives min/max samples for any time range. It holds the decoded audio, so only the open `Timeline` keeps one.
   - Its keys are captured before the app's hotkeys (Space plays and pauses in place rather than GO, and a click on the waveform only moves the playhead, stopping any audition; Enter plays from the start; I/O, arrows, +/−/0, ⌘Z). Esc and ` still stop and fade.
   - Auditions pass `until` to `previewFrom`, so they stop at the trimmed end with the end fade.
@@ -78,6 +80,7 @@ Electron + TypeScript + React 19 + Tailwind 4, built with electron-vite.
   - `tile.imageAuto` marks automatic picks, so "redo earlier picks" never replaces images the user added.
   - Electron 45's `clipboard` is the async, web-style API (`read()`, `readText()`).
 - **MIDI:** `lib/useMidi.ts` uses Web MIDI in the desktop renderer, with no native module. It handles learn, note and CC triggers (a CC acting as a button fires when it rises past 64), CC volumes, and note/CC feedback to outputs with the same name.
+- **Board order:** `BoardSettings.rank`, set by dragging boards in the sidebar in Edit mode (`board:reorder`), within one parent folder. Unranked boards follow by folder name. The tablet uses the same order.
 - **Boards** can be `hidden`: they're left out of the sidebar and the remote, but their tiles still answer hotkeys and MIDI.
 - **Packaging:** electron-builder config is in `package.json`, and the icon is `build/icon.svg` → `build/icon.png`. macOS builds are ad-hoc signed (`identity: "-"`, hardened runtime off, no notarization yet); Windows is NSIS x64. `.github/workflows/release.yml` builds both when a `v*` tag is pushed and publishes a GitHub Release.
 - **Profiles** (`main/profile.ts`, Settings → Profile):

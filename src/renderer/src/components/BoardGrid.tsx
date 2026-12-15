@@ -24,6 +24,8 @@ function arrayMove(list: string[], fromId: string, toId: string): string[] {
 
 /** Drag data type for a tile dragged into the cue list. */
 export const CUE_TILE_MIME = 'application/x-cc-tile'
+/** Drag type for a tile moved in Edit mode, so the sidebar can take it. */
+export const BOARD_TILE_MIME = 'application/x-cc-board-tile'
 
 interface Props {
   board: Board
@@ -267,7 +269,8 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
                   ? {
                       draggable: true,
                       onDragStart: (e) => {
-                        e.dataTransfer.effectAllowed = 'move'
+                        e.dataTransfer.effectAllowed = 'copyMove'
+                        e.dataTransfer.setData(BOARD_TILE_MIME, id) // dropped on a board in the sidebar, it's copied there
                         setDragId(id)
                         setPreview(ids)
                       },

@@ -554,6 +554,8 @@ export interface BoardSettings {
   order: string[]
   volume: number
   columns: number
+  /** Place in the board list. Boards without one come after, by folder name. */
+  rank?: number
   /** Made in the app, so it is shown even with no tiles. */
   created?: boolean
   /** Left out of the sidebar and the tablet's board list. Its tiles still answer hotkeys and MIDI. */

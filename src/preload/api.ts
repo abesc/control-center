@@ -44,6 +44,10 @@ export interface DesktopApi {
   createTile(boardId: string): Promise<string>
   deleteTile(id: string): Promise<void>
   updateBoard(id: string, patch: Partial<BoardSettings>): Promise<void>
+  /** All board ids, in the order to list them. */
+  reorderBoards(ids: string[]): Promise<void>
+  /** Copy a tile to another board; a sound tile's file is copied into that board's folder. */
+  copyTile(id: string, boardId: string): Promise<{ id?: string; error?: string }>
   createBoard(name: string): Promise<string | null>
   deleteBoard(id: string): Promise<void>
   updateSettings(patch: Partial<AppSettings>): Promise<void>

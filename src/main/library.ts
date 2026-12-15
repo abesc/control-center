@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { open, stat } from 'node:fs/promises'
-import { extname, isAbsolute, join, relative, sep } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, existsSync, renameSync } from 'node:fs'
+import { copyFile, mkdir, open, rm, stat } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import { AUDIO_EXTENSIONS } from '@shared/types'
 import type { FileInfo, Store } from './store'
@@ -29,6 +29,32 @@ export class Library {
     const rel = relative(this.root, full)
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null
     return full
+  }
+
+  /**
+   * Copy a sound into a board's folder, never over another file: a taken name
+   * gets a number ("Song 2.mp3"). Copies under a hidden name first, which the
+   * watcher ignores, so a half-copied file never shows up as a tile.
+   */
+  async copyTo(relPath: string, boardId: string): Promise<{ path: string; size: number; mtimeMs: number }> {
+    const from = this.resolve(relPath)
+    const dir = boardId ? this.resolve(boardId) : this.root
+    if (!from || !dir) throw new Error('The sound library folder isn’t set')
+    if (!existsSync(from)) throw new Error('The sound file is missing')
+    await mkdir(dir, { recursive: true })
+    const ext = extname(from)
+    const base = basename(from, ext)
+    const tmp = join(dir, `.copying-${randomUUID()}${ext}`)
+    try {
+      await copyFile(from, tmp, constants.COPYFILE_FICLONE)
+      const s = await stat(tmp)
+      let name = base + ext
+      for (let n = 2; existsSync(join(dir, name)); n++) name = `${base} ${n}${ext}`
+      renameSync(tmp, join(dir, name))
+      return { path: boardId ? `${boardId}/${name}` : name, size: s.size, mtimeMs: s.mtimeMs }
+    } finally {
+      await rm(tmp, { force: true })
+    }
   }
 
   async start(root: string | null): Promise<void> {

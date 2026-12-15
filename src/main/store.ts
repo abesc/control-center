@@ -342,6 +342,25 @@ export class Store {
     return id
   }
 
+  /**
+   * Add a copy of a tile to another board, with all its settings except the
+   * hotkey and MIDI pad, which can only fire one tile. `file` is the copied
+   * sound; custom tiles have none. If a tile remembered from a file that used to
+   * have that path exists, the copy takes its place, so no two share a path.
+   */
+  addTileCopy(source: Tile, boardId: string, file?: { path: string; size: number; mtimeMs: number }): string {
+    const old = file && Object.values(this.data.tiles).find((t) => t.boardId === undefined && t.path === file.path)
+    const id = old?.id ?? randomUUID()
+    const copy: Tile = { ...structuredClone(source), ...file, id, missing: false, hotkey: null, midi: undefined, hidden: undefined }
+    if (file) {
+      // Same sound, so the loudness measured for the original still holds.
+      if (copy.loudness && source.loudness?.mtimeMs === source.mtimeMs) copy.loudness.mtimeMs = file.mtimeMs
+    } else copy.boardId = boardId
+    this.data.tiles[id] = copy
+    this.changed()
+    return id
+  }
+
   /** Only custom tiles can be deleted; file tiles go away with their file. */
   deleteCustomTile(id: string): void {
     if (this.data.tiles[id]?.boardId === undefined) return
@@ -363,6 +382,11 @@ export class Store {
   updateBoard(id: string, patch: Partial<BoardSettings>): void {
     this.data.boards[id] = { ...DEFAULT_BOARD, ...this.data.boards[id], ...patch }
     this.changed()
+  }
+
+  /** Save the order of the board list, for the sidebar and the tablet. */
+  reorderBoards(ids: string[]): void {
+    ids.forEach((id, rank) => this.updateBoard(id, { rank }))
   }
 
   // ---- library reconciliation -------------------------------------------
@@ -425,7 +449,11 @@ export class Store {
     }
 
     const boards: Board[] = [...byFolder.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => {
+        const ra = this.data.boards[a]?.rank ?? Infinity
+        const rb = this.data.boards[b]?.rank ?? Infinity
+        return ra !== rb ? ra - rb : a.localeCompare(b)
+      })
       .map(([id, folderTiles]) => {
         const settings = { ...DEFAULT_BOARD, ...this.data.boards[id] }
         const rank = new Map(settings.order.map((tileId, i) => [tileId, i]))

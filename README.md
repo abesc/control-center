@@ -20,6 +20,7 @@ The builds aren't code-signed yet, so the first launch needs one extra click:
 - **Boards are folders.** Choose a sound folder in Settings. Every subfolder becomes a board, and new files show up automatically. Your audio files are never modified.
 - **Tiles:** a picture (from a file or a free-licensed image found online), an emoji, a name and the file name, each turned on or off. Colors and sizes can be set per tile, and tiles can be dragged into any order. Zoom with − / +, ⌘+ / ⌘−, or a trackpad pinch.
 - **Playback:** decide what clicking a playing sound does (restart, pause, stop, fade, play another copy), per tile or as a default for short and long sounds. Modifier clicks can be set too; the defaults are ⌘-click to stop and right-click to preview in headphones.
+- **Copy to another board:** in Edit mode, drag a tile onto a board in the sidebar, or use Copy to board… in the tile editor. The sound file is copied into that board's folder too.
 - **Trim:** drag handles on a waveform to cut a sound shorter, with an optional fade at the end.
 - **Auto-level:** every sound is played at the same average loudness (EBU R128).
 - **Now playing:** a timeline for each long sound that's playing, so you can jump ahead, pause or stop.

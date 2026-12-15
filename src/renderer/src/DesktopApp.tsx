@@ -41,7 +41,7 @@ export function DesktopApp() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  // Edit mode's trim timeline: clicking a tile loads it there instead of in the side editor.
+  // Edit mode's trim timeline: clicking a tile loads it there instead of in the tile editor.
   const [trimOn, setTrimOn] = useState(false)
   const trimming = editing && trimOn
   useEffect(() => {
@@ -161,6 +161,23 @@ export function DesktopApp() {
   boardRef.current = board
   const selected: Tile | undefined = selectedId ? state?.tiles[selectedId] : undefined
 
+  /** The trim timeline, on the selected tile if there is one. */
+  const openTrim = (): void => {
+    setImagesResult(null)
+    morph()
+    setTrimOn(true)
+  }
+
+  const copyTile = async (tileId: string, boardId: string): Promise<void> => {
+    const title = state?.tiles[tileId]?.title
+    const to = boards.find((b) => b.id === boardId)?.label
+    const r = await api.copyTile(tileId, boardId)
+    if (r.error) return setImagesResult(`Couldn’t copy “${title}”: ${r.error}`)
+    const done = `Copied “${title}” to ${to}.`
+    setImagesResult(done)
+    setTimeout(() => setImagesResult((cur) => (cur === done ? null : cur)), 5000)
+  }
+
   // Zoom: fewer columns = bigger tiles. Stored per board.
   const zoom = useCallback(
     (delta: number) => {
@@ -232,7 +249,6 @@ export function DesktopApp() {
     (tileId: string, e: React.PointerEvent) => {
       if (editing) {
         if (trimming) setImagesResult(null)
-        else if (!selectedId) morph() // the editor panel is about to open
         return setSelectedId(tileId)
       }
       // Drag mode: the press may be the start of a drag into the cue list, so don't play.
@@ -383,17 +399,20 @@ export function DesktopApp() {
               const id = await api.createBoard(name)
               if (id !== null) setActiveId(id)
             }}
+            editing={editing && !trimming}
+            onReorder={(ids) => void api.reorderBoards(ids)}
+            onCopyTile={(tileId, boardId) => void copyTile(tileId, boardId)}
           />
         )}
 
         <main
           className="min-w-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]"
           onWheel={onWheel}
-          // In Edit mode, a click on empty space (not a tile, the Edit bar or a control) leaves Edit mode.
+          // In Edit mode, a click on empty space (not a tile or a control) leaves Edit mode.
           onPointerDown={(e) => {
             if (!editing || trimming || e.button !== 0) return
             const t = e.target as HTMLElement
-            if (t.closest('button, input, select, textarea, label, a, [data-keep-edit]')) return
+            if (t.closest('button, input, select, textarea, label, a')) return
             morph()
             setEditing(false)
             setSelectedId(null)
@@ -453,34 +472,6 @@ export function DesktopApp() {
                   </button>
                 </div>
               )}
-              {editing && !trimming && (
-                <BoardSettingsBar
-                  board={board}
-                  hiddenTileIds={new Set(board.tileIds.filter((id) => state.tiles[id]?.hidden))}
-                  showHidden={showHiddenTiles}
-                  onShowHidden={setShowHiddenTiles}
-                  canDelete={board.tileIds.every((id) => state.tiles[id]?.boardId !== undefined)}
-                  onChange={(p) => void api.updateBoard(board.id, p)}
-                  onTrim={() => {
-                    setImagesResult(null)
-                    morph()
-                    setTrimOn(true)
-                  }}
-                  onAddTile={async () => setSelectedId(await api.createTile(board.id))}
-                  imagesProgress={imagesProgress}
-                  onFindImages={async (replaceFound) => {
-                    const r = await api.autoFillImages(board.id, replaceFound)
-                    setImagesResult(r.error ? r.error : `Added ${r.found} image${r.found === 1 ? '' : 's'}${r.none ? `; no match for ${r.none}` : ''}.`)
-                  }}
-                  imageSearch={state.imageSearch}
-                  imagesResult={imagesResult}
-                  onDelete={() => {
-                    void api.deleteBoard(board.id)
-                    setSelectedId(null)
-                    setActiveId(null)
-                  }}
-                />
-              )}
               <BoardGrid
                 board={board}
                 tiles={state.tiles}
@@ -495,7 +486,7 @@ export function DesktopApp() {
                 editing={editing}
                 cueDrag={cueDrag && cuesOpen}
                 selectedId={selectedId}
-                followSelected={trimming}
+                followSelected={editing} // the dock below may cover the tile just clicked
                 onPress={onPress}
                 // No reordering while trimming, so a click that slips can't move a tile.
                 onReorder={trimming ? undefined : (order) => void api.updateBoard(board.id, { order })}
@@ -521,47 +512,76 @@ export function DesktopApp() {
         {cuesOpen && (
           <CueListPanel state={state} api={api} playback={playback} cues={cues} loadEffects={loadEffects} cueDrag={cueDrag} onCueDrag={setCueDrag} onClose={toggleCues} />
         )}
-
-        {editing && !trimming && selected && (
-          <TileEditor
-            tile={selected}
-            tiles={state.tiles}
-            integrations={state.settings.integrations}
-            scenes={state.scenes}
-            level={state.settings.normalize}
-            clicks={state.settings.clicks}
-            displayDefaults={state.settings.tileDisplay}
-            onSearchImages={(q) => api.searchImages(q)}
-            imageSearch={state.imageSearch}
-            imageBusy={imageBusy === selected.id}
-            onImageUrl={(url) => applyImage(selected.id, { kind: 'url', url })}
-            onPasteImage={async () => setImagesResult(await api.pasteImage(selected.id))}
-            onDropImage={(dt) => void imageFrom(dt).then((img) => applyImage(selected.id, img))}
-            onUseImage={(r) => api.useImage(selected.id, r)}
-            midi={midi}
-            playback={playback[selected.id]}
-            cuePlayback={cuePlayback[selected.id]}
-            getWaveform={getWaveform}
-            onPreviewFrom={(sec) => previewFrom(selected.id, sec)}
-            onStopPreview={() => stopPreview(selected.id)}
-            loadEffects={loadEffects}
-            onChange={updateSelected}
-            onChooseImage={() => void api.chooseTileImage(selected.id)}
-            onReveal={() => void api.reveal(selected.id)}
-            onPreview={() => trigger(selected.id, 'preview')}
-            onTestAction={(action) => api.testAction(action)}
-            onDelete={() => {
-              void api.deleteTile(selected.id)
-              setSelectedId(null)
-            }}
-            onClose={() => {
-              morph()
-              setSelectedId(null)
-            }}
-            onRecordingChange={onRecordingChange}
-          />
-        )}
       </div>
+
+      {editing && !trimming && selected && (
+        <TileEditor
+          tile={selected}
+          tiles={state.tiles}
+          integrations={state.settings.integrations}
+          scenes={state.scenes}
+          level={state.settings.normalize}
+          clicks={state.settings.clicks}
+          displayDefaults={state.settings.tileDisplay}
+          onSearchImages={(q) => api.searchImages(q)}
+          imageSearch={state.imageSearch}
+          imageBusy={imageBusy === selected.id}
+          onImageUrl={(url) => applyImage(selected.id, { kind: 'url', url })}
+          onPasteImage={async () => setImagesResult(await api.pasteImage(selected.id))}
+          onDropImage={(dt) => void imageFrom(dt).then((img) => applyImage(selected.id, img))}
+          onUseImage={(r) => api.useImage(selected.id, r)}
+          midi={midi}
+          playback={playback[selected.id]}
+          cuePlayback={cuePlayback[selected.id]}
+          getWaveform={getWaveform}
+          onPreviewFrom={(sec) => previewFrom(selected.id, sec)}
+          onStopPreview={() => stopPreview(selected.id)}
+          loadEffects={loadEffects}
+          onChange={updateSelected}
+          onChooseImage={() => void api.chooseTileImage(selected.id)}
+          onReveal={() => void api.reveal(selected.id)}
+          onPreview={() => trigger(selected.id, 'preview')}
+          onTestAction={(action) => api.testAction(action)}
+          otherBoards={boards.filter((b) => b.id !== board?.id).map((b) => ({ id: b.id, label: b.group ? `${b.group} / ${b.label}` : b.label }))}
+          onCopyTo={(boardId) => void copyTile(selected.id, boardId)}
+          onTrim={openTrim}
+          onDelete={() => {
+            void api.deleteTile(selected.id)
+            setSelectedId(null)
+          }}
+          onClose={() => {
+            morph()
+            setEditing(false)
+            setSelectedId(null)
+          }}
+          onRecordingChange={onRecordingChange}
+        />
+      )}
+
+      {editing && !trimming && board && state.settings.libraryPath && (
+        <BoardSettingsBar
+          board={board}
+          hiddenTileIds={new Set(board.tileIds.filter((id) => state.tiles[id]?.hidden))}
+          showHidden={showHiddenTiles}
+          onShowHidden={setShowHiddenTiles}
+          canDelete={board.tileIds.every((id) => state.tiles[id]?.boardId !== undefined)}
+          onChange={(p) => void api.updateBoard(board.id, p)}
+          onTrim={openTrim}
+          onAddTile={async () => setSelectedId(await api.createTile(board.id))}
+          imagesProgress={imagesProgress}
+          onFindImages={async (replaceFound) => {
+            const r = await api.autoFillImages(board.id, replaceFound)
+            setImagesResult(r.error ? r.error : `Added ${r.found} image${r.found === 1 ? '' : 's'}${r.none ? `; no match for ${r.none}` : ''}.`)
+          }}
+          imageSearch={state.imageSearch}
+          imagesResult={imagesResult}
+          onDelete={() => {
+            void api.deleteBoard(board.id)
+            setSelectedId(null)
+            setActiveId(null)
+          }}
+        />
+      )}
 
       {trimming && board && (
         <TrimDock
@@ -587,7 +607,7 @@ export function DesktopApp() {
         />
       )}
 
-      {lightsOpen && !trimming && <LightsDock state={state} api={api} onClose={toggleLights} />}
+      {lightsOpen && !trimming && !(editing && selected) && <LightsDock state={state} api={api} onClose={toggleLights} />}
 
       <NowPlaying tiles={state.tiles} playback={playback} onSeek={seek} onPauseResume={togglePause} onStop={stopTile} />
 
@@ -648,34 +668,35 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
   const input = 'rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm'
 
   return (
-    <div data-keep-edit className="cc-drop-in mb-4 flex flex-wrap items-end gap-4 rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-400">
-      <label className="flex flex-col gap-1">
-        Board name
+    <section className="cc-dock-in flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-800 bg-slate-950 px-4 py-2 text-xs text-slate-400" aria-label="Edit board">
+      <label className="flex items-center gap-1.5">
+        Board
         <input
-          className={input}
+          className={`${input} w-32`}
           value={name}
           placeholder={board.id.split('/').pop() || 'Library'}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => onChange({ name: name.trim() || null })}
         />
       </label>
-      <label className="flex flex-col gap-1">
-        Tags (comma separated)
+      <label className="flex items-center gap-1.5">
+        Tags
         <input
-          className={`${input} w-64`}
+          className={`${input} w-36`}
+          title="Separate tags with commas"
           value={tags}
           placeholder="color war, music"
           onChange={(e) => setTags(e.target.value)}
           onBlur={() => onChange({ tags: [...new Set(tags.split(',').map((t) => t.trim()).filter(Boolean))] })}
         />
       </label>
-      <label className="flex flex-col gap-1">
+      <label className="flex items-center gap-1.5">
         Columns · {board.columns}
-        <input type="range" min={2} max={16} value={board.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })} className="w-32 accent-sky-400" />
+        <input type="range" min={2} max={16} value={board.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })} className="w-24 accent-sky-400" />
       </label>
       <button
         onClick={() => onChange({ hidden: !board.hidden })}
-        className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700"
+        className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700"
         title="Hidden boards stay out of the sidebar and the tablet. Their sounds still work from hotkeys and MIDI."
       >
         {board.hidden ? 'Unhide board' : 'Hide board'}
@@ -686,12 +707,12 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
           show {hiddenCount} hidden tile{hiddenCount === 1 ? '' : 's'}
         </label>
       )}
-      <button onClick={onAddTile} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700">
+      <button onClick={onAddTile} title="A tile with no sound, for lights, outlets or Spotify" className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700">
         + Add tile
       </button>
       <button
         onClick={onTrim}
-        className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700"
+        className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700"
         title="Open a wide timeline, then click tiles one after another to trim them"
       >
         ✂ Trim sounds
@@ -700,7 +721,7 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
         <button
           onClick={() => onFindImages(replaceFound)}
           disabled={!!imagesProgress}
-          className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700 disabled:opacity-60"
+          className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700 disabled:opacity-60"
           title={imageSearch === 'brave' ? 'Search “meme + tile name” with Brave for each tile' : 'Wikimedia Commons (add a Brave key in Settings → Appearance for meme pictures)'}
         >
           {imagesProgress ? `Finding images ${imagesProgress.done + 1}/${imagesProgress.total}…` : '🖼 Find images'}
@@ -710,16 +731,16 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
           redo earlier picks
         </label>
       </div>
-      {imagesResult && !imagesProgress && <span className="text-xs text-slate-400">{imagesResult}</span>}
       {canDelete && (
-        <button onClick={onDelete} className="rounded-md px-3 py-1.5 text-sm text-red-300 hover:bg-red-950">
+        <button onClick={onDelete} className="rounded-md whitespace-nowrap px-2.5 py-1 text-sm text-red-300 hover:bg-red-950">
           Delete board
         </button>
       )}
-      <p className="ml-auto max-w-xs text-slate-500">
-        Click a tile to edit it. Drag to reorder. “Add tile” makes a tile with no sound, for lights, outlets or Spotify.
+      {/* One line that gives way to the latest result, so the bar keeps its height. */}
+      <p className={`min-w-40 flex-1 truncate text-right ${imagesResult ? 'text-slate-300' : 'text-slate-500'}`} title={imagesResult ?? undefined}>
+        {(!imagesProgress && imagesResult) || 'Click a tile to edit it, drag to reorder.'}
       </p>
-    </div>
+    </section>
   )
 }
 

@@ -224,6 +224,16 @@ function registerIpc(): void {
 
   // ---- custom tiles and boards ----
   ipcMain.handle('tile:create', (_e, boardId: string) => store.createCustomTile(boardId))
+  ipcMain.handle('tile:copy', async (_e, id: string, boardId: string): Promise<{ id?: string; error?: string }> => {
+    const tile = store.getTile(id)
+    if (!tile) return { error: 'That tile is gone' }
+    try {
+      const file = tile.boardId === undefined ? await library.copyTo(tile.path, boardId) : undefined
+      return { id: store.addTileCopy(tile, boardId, file) }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
   ipcMain.handle('tile:delete', (_e, id: string) => store.deleteCustomTile(id))
   ipcMain.handle('board:create', (_e, name: string) => {
     const id = name.replace(/[\\/:*?"<>|]/g, '').replace(/^\.+/, '').trim()
@@ -233,6 +243,7 @@ function registerIpc(): void {
     store.updateBoard(id, { created: true })
     return id
   })
+  ipcMain.handle('board:reorder', (_e, ids: string[]) => store.reorderBoards(ids))
   ipcMain.handle('board:delete', (_e, id: string) => store.deleteBoard(id))
 
   // ---- device actions ----
