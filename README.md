@@ -12,8 +12,10 @@ Get the latest installer from **[Releases](../../releases/latest)**:
 
 The builds aren't code-signed yet, so the first launch needs one extra click:
 
-- **Mac:** right-click the app and choose **Open**, then **Open** again. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Control Center.app"` once.
+- **Mac:** try to open the app, then go to System Settings → Privacy & Security and click **Open Anyway** (on macOS 14 or earlier, right-click the app and choose **Open**). If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Control Center.app"` once.
 - **Windows:** SmartScreen shows "Windows protected your PC": click **More info**, then **Run anyway**. When the firewall asks, allow **private networks** so tablets can connect.
+
+When a new version is out, an **Update** button appears at the top of the app. Nothing downloads or installs until you click, and your settings stay as they are.
 
 ## What it does
 
@@ -57,10 +59,6 @@ If Electron starts as plain Node, your terminal has `ELECTRON_RUN_AS_NODE=1` set
 
 ## Releasing
 
-Bump `version` in `package.json`, commit, then tag and push:
+Merging to `main` releases the app. GitHub Actions (`.github/workflows/release.yml`) builds the macOS and Windows installers and publishes them as a GitHub Release, raising the last number of the version (0.3.0 → 0.3.1). For a bigger step, change `version` in `package.json` in the same merge. Changes to `.md` files alone don't make a release.
 
-```bash
-git tag v0.2.0 && git push origin v0.2.0
-```
-
-GitHub Actions (`.github/workflows/release.yml`) builds the macOS and Windows installers and publishes them as a GitHub Release.
+Installed copies check GitHub for a new release and show an **Update** button.

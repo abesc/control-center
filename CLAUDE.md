@@ -82,7 +82,11 @@ Electron + TypeScript + React 19 + Tailwind 4, built with electron-vite.
 - **MIDI:** `lib/useMidi.ts` uses Web MIDI in the desktop renderer, with no native module. It handles learn, note and CC triggers (a CC acting as a button fires when it rises past 64), CC volumes, and note/CC feedback to outputs with the same name.
 - **Board order:** `BoardSettings.rank`, set by dragging boards in the sidebar in Edit mode (`board:reorder`), within one parent folder. Unranked boards follow by folder name. The tablet uses the same order.
 - **Boards** can be `hidden`: they're left out of the sidebar and the remote, but their tiles still answer hotkeys and MIDI.
-- **Packaging:** electron-builder config is in `package.json`, and the icon is `build/icon.svg` → `build/icon.png`. macOS builds are ad-hoc signed (`identity: "-"`, hardened runtime off, no notarization yet); Windows is NSIS x64. `.github/workflows/release.yml` builds both when a `v*` tag is pushed and publishes a GitHub Release.
+- **Packaging:** electron-builder config is in `package.json`, and the icon is `build/icon.svg` → `build/icon.png`. macOS builds are ad-hoc signed (`identity: "-"`, hardened runtime off, no notarization yet); Windows is NSIS x64. `.github/workflows/release.yml` builds both on every push to `main` that touches more than `.md` files, and publishes a GitHub Release. It uses the version in `package.json` if that's newer than the last `v*` tag, otherwise the last tag's patch number + 1.
+- **Update notice** (`main/updates.ts`, Settings → Updates, ⬆ Update in the header):
+  - Reads the latest GitHub Release of `abesc/control-center` 5 s after launch and every 6 h (packaged app only), without a login, so it only works while the repo is public.
+  - Downloading and "Quit and install" are separate clicks. The installer goes to Downloads and must match the release's SHA-256. It isn't full auto-update because macOS needs a Developer ID signature for that.
+  - `CC_UPDATE_FEED=<url>` points it at a stand-in feed for testing.
 - **Profiles** (`main/profile.ts`, Settings → Profile):
   - A `.ccprofile` is a plain zip written and read in a streaming way with fflate: `manifest.json` (always first, so `readManifest` stops early), then `settings.json`, `layout.json` (tiles, boards, scenes), `images/` and `sounds/`. fflate has no ZIP64, so exports over ~3.9 GB are refused.
   - `Store.exportSettings()` leaves out secrets, the library path and audio devices.

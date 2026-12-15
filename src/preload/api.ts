@@ -33,6 +33,17 @@ export interface SpotifyDeviceInfo {
   is_active: boolean
 }
 
+export interface UpdateStatus {
+  /** The version that's running. */
+  current: string
+  /** 'current' means up to date; 'ready' means the installer is downloaded and checked. */
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready'
+  latest?: string
+  sizeBytes?: number
+  doneBytes?: number
+  error?: string
+}
+
 /** The bridge the desktop window gets as `window.cc`. */
 export interface DesktopApi {
   getState(): Promise<AppState>
@@ -97,6 +108,12 @@ export interface DesktopApi {
   /** Resolves to an error message, or null. */
   setAppVolume(bundleId: string, percent: number): Promise<string | null>
   toggleAppMute(bundleId: string): Promise<string | null>
+  updateStatus(): Promise<UpdateStatus>
+  checkForUpdate(): Promise<void>
+  downloadUpdate(): Promise<void>
+  /** Opens the downloaded installer and quits the app. */
+  installUpdate(): Promise<void>
+  onUpdate(cb: (s: UpdateStatus) => void): () => void
   spotifyConnect(): Promise<string | null>
   spotifyDisconnect(): Promise<void>
   spotifyDevices(): Promise<{ devices?: SpotifyDeviceInfo[]; error?: string }>
