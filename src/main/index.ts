@@ -3,9 +3,10 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
+import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
 import { Library } from './library'
 import { extractProfile, listSounds, PROFILE_FORMAT, type ProfileManifest, type ProfileParts, readManifest, writeProfile } from './profile'
 import { RemoteServer } from './remote'
@@ -223,6 +224,16 @@ function registerIpc(): void {
 
   // ---- custom tiles and boards ----
   ipcMain.handle('tile:create', (_e, boardId: string) => store.createCustomTile(boardId))
+  ipcMain.handle('tile:copy', async (_e, id: string, boardId: string): Promise<{ id?: string; error?: string }> => {
+    const tile = store.getTile(id)
+    if (!tile) return { error: 'That tile is gone' }
+    try {
+      const file = tile.boardId === undefined ? await library.copyTo(tile.path, boardId) : undefined
+      return { id: store.addTileCopy(tile, boardId, file) }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
   ipcMain.handle('tile:delete', (_e, id: string) => store.deleteCustomTile(id))
   ipcMain.handle('board:create', (_e, name: string) => {
     const id = name.replace(/[\\/:*?"<>|]/g, '').replace(/^\.+/, '').trim()
@@ -232,6 +243,7 @@ function registerIpc(): void {
     store.updateBoard(id, { created: true })
     return id
   })
+  ipcMain.handle('board:reorder', (_e, ids: string[]) => store.reorderBoards(ids))
   ipcMain.handle('board:delete', (_e, id: string) => store.deleteBoard(id))
 
   // ---- device actions ----
@@ -257,6 +269,18 @@ function registerIpc(): void {
   ipcMain.handle('scene:update', (_e, id: string, patch: Partial<Omit<Scene, 'id'>>) => store.updateScene(id, patch))
   ipcMain.handle('scene:delete', (_e, id: string) => store.deleteScene(id))
   ipcMain.handle('scene:capture', () => integrations.capture())
+
+  // ---- live DMX faders ----
+  ipcMain.handle('dmx:values', () => ({ base: integrations.dmx.current(), out: integrations.dmx.output() }))
+  ipcMain.on('dmx:live', (_e, channels: { channel: number; value: number }[]) => {
+    if (Array.isArray(channels)) integrations.dmx.set(channels, 0)
+  })
+
+  // ---- cue lists ----
+  ipcMain.handle('cuelist:create', (_e, name: string) => store.createCueList(name))
+  ipcMain.handle('cuelist:update', (_e, id: string, patch: Partial<Omit<CueList, 'id'>>) => store.updateCueList(id, patch))
+  ipcMain.handle('cuelist:delete', (_e, id: string) => store.deleteCueList(id))
+  ipcMain.handle('cuelist:setActive', (_e, id: string | null) => store.setActiveCueList(id))
   ipcMain.handle('wled:effects', async (_e, deviceId: string) => {
     try {
       return { effects: await integrations.effects(deviceId) }
@@ -487,6 +511,16 @@ function registerIpc(): void {
       sendProgress(null)
     }
   })
+
+  // ---- per-app volume through FineTune (macOS) ----
+  ipcMain.handle('finetune:status', () => fineTuneStatus())
+  ipcMain.handle('finetune:apps', () => runningApps())
+  ipcMain.handle('finetune:setVolume', (_e, bundleId: string, percent: number) =>
+    setAppVolume(bundleId, percent).then(() => null, (err) => errorText(err))
+  )
+  ipcMain.handle('finetune:toggleMute', (_e, bundleId: string) =>
+    toggleAppMute(bundleId).then(() => null, (err) => errorText(err))
+  )
 
   ipcMain.on('playback:report', (_e, state: PlaybackState) => {
     playback = state

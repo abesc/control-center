@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   type AppState,
+  type AppVolumeControl,
   type ClickMode,
   type ClickSettings,
   type SecondClick,
@@ -12,6 +13,7 @@ import {
   type PlayingHighlight,
   highlightShadow,
   type TileDisplay,
+  type TileStyle,
   type IntegrationSettings,
   type OutletDevice,
   type OutletKind,
@@ -26,6 +28,7 @@ import { VolumeSlider } from './VolumeSlider'
 import { ProfileTab } from './ProfileTab'
 import { MODIFIER_LABELS } from '@/lib/clicks'
 import { describeMidi, type MidiLearnTarget } from '@/lib/useMidi'
+import { sendAppVolume } from '@/lib/appVolume'
 
 type MidiApi = { devices: string[]; error: string | null; learning: MidiLearnTarget | null; learn: (t: MidiLearnTarget | null) => void }
 
@@ -199,7 +202,7 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
         <span className={label}>Fade All time (ms)</span>
         <NumberInput min={0} step={100} className={field} value={settings.fadeAllMs} onCommit={(v) => void api.updateSettings({ fadeAllMs: v })} />
         <p className={hint}>
-          Fade All (and Esc) fades every sound out over this long. Stop All (and Shift+Esc) cuts at once. Lights are left as they are.
+          Fade All (and the ` key) fades every sound out over this long. Stop All (and Esc) cuts at once. Lights are left as they are.
         </p>
       </section>
     </>
@@ -209,7 +212,7 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
 // ---- Appearance ----------------------------------------------------------------
 
 function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
-  const { theme, tileDisplay } = state.settings
+  const { theme, tileDisplay, photoTile } = state.settings
   const setTheme = (patch: Partial<typeof theme>): void => void api.updateSettings({ theme: { ...theme, ...patch } })
   const setDisplay = (patch: Partial<TileDisplay>): void => void api.updateSettings({ tileDisplay: { ...tileDisplay, ...patch } })
 
@@ -258,7 +261,8 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
           {(
             [
               ['colorful', 'Colorful', 'Each tile in its own color, pictures full size'],
-              ['minimal', 'Minimal', 'One calm color, waveforms, everything in the same place']
+              ['minimal', 'Minimal', 'One calm color, waveforms, everything in the same place'],
+              ['photo', 'Photo + waveform', 'Like Minimal, with the picture filling the tile behind the waveform']
             ] as const
           ).map(([value, name, desc]) => (
             <button
@@ -268,7 +272,7 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
               onClick={() => void api.updateSettings({ tileStyle: value })}
               className={`flex items-center gap-3 rounded-lg border p-3 text-left ${state.settings.tileStyle === value ? 'border-sky-400 bg-slate-900' : 'border-slate-700 hover:border-slate-500'}`}
             >
-              <StylePreview minimal={value === 'minimal'} />
+              <StylePreview style={value} />
               <span>
                 <span className="block text-sm font-medium">{name}</span>
                 <span className="block text-xs text-slate-400">{desc}</span>
@@ -276,6 +280,29 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
             </button>
           ))}
         </div>
+        {state.settings.tileStyle === 'photo' && (
+          <div className="grid grid-cols-2 gap-4">
+            {(
+              [
+                ['image', 'Picture strength'],
+                ['wave', 'Waveform strength']
+              ] as const
+            ).map(([key, text]) => (
+              <label key={key} className="text-sm">
+                {text} · {photoTile[key]}%
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={photoTile[key]}
+                  onChange={(e) => void api.updateSettings({ photoTile: { ...photoTile, [key]: Number(e.target.value) } })}
+                  className="mt-1 w-full accent-sky-400"
+                />
+              </label>
+            ))}
+          </div>
+        )}
         <p className={hint}>Only the look changes. Tile colors, pictures and names are kept, so you can switch back any time.</p>
         <div className="flex items-center gap-3">
           <span className="text-sm text-slate-300">Spacing</span>
@@ -327,7 +354,7 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
 function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi: MidiApi }) {
   const m = state.settings.midi
   const set = (patch: Partial<typeof m>): void => void api.updateSettings({ midi: { ...m, ...patch } })
-  const learnRow = (target: 'stopAll' | 'fadeAll' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
+  const learnRow = (target: 'stopAll' | 'fadeAll' | 'go' | 'cuePrevious' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
     const isLearning = midi.learning?.kind === target
     const b = m[target]
     return (
@@ -372,6 +399,8 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
             <h3 className="text-sm font-semibold">Controls</h3>
             {learnRow('fadeAll', 'Fade all', 'pad or button')}
             {learnRow('stopAll', 'Stop all', 'pad or button')}
+            {learnRow('go', 'Cue list GO', 'pad or button')}
+            {learnRow('cuePrevious', 'Previous cue', 'pad or button')}
             {learnRow('masterVolume', 'Master volume', 'fader or knob')}
             {learnRow('cueVolume', 'Cue volume', 'fader or knob')}
             <p className={hint}>
@@ -389,18 +418,144 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
           </p>
         </>
       )}
+      <AppVolumeSection state={state} api={api} midi={midi} />
     </>
   )
 }
 
+/** Faders and mute buttons for other apps' volume, through FineTune (macOS). */
+function AppVolumeSection({ state, api, midi }: { state: AppState; api: DesktopApi; midi: MidiApi }) {
+  const m = state.settings.midi
+  const [status, setStatus] = useState<{ available: boolean; reason?: string; version?: string } | null>(null)
+  const [apps, setApps] = useState<{ name: string; bundleId: string }[]>([])
+  // FineTune can't be read back, so each test slider just shows the last value sent from here.
+  const [levels, setLevels] = useState<Record<string, number>>({})
+  const [error, setError] = useState<string | null>(null)
+  const refreshApps = (): void => void api.runningApps().then(setApps)
+  useEffect(() => {
+    void api.fineTuneStatus().then(setStatus)
+    refreshApps()
+  }, [api])
+
+  const setControls = (appControls: AppVolumeControl[]): void => void api.updateSettings({ midi: { ...m, appControls } })
+  const update = (id: string, patch: Partial<AppVolumeControl>): void =>
+    setControls(m.appControls.map((c) => (c.id === id ? { ...c, ...patch } : c)))
+  const add = (): void => {
+    const taken = new Set(m.appControls.map((c) => c.bundleId))
+    const first = apps.find((a) => !taken.has(a.bundleId)) ?? { name: 'Spotify', bundleId: 'com.spotify.client' }
+    setControls([...m.appControls, { id: crypto.randomUUID(), bundleId: first.bundleId, name: first.name, volume: null, mute: null, maxPercent: 100 }])
+  }
+  const learnBtn = (c: AppVolumeControl, kind: 'appVolume' | 'appMute') => {
+    const b = kind === 'appVolume' ? c.volume : c.mute
+    const isLearning = midi.learning?.kind === kind && 'id' in midi.learning && midi.learning.id === c.id
+    return (
+      <span className="flex min-w-0 items-center gap-1">
+        <button
+          onClick={() => midi.learn(isLearning ? null : { kind, id: c.id })}
+          disabled={!m.enabled || !midi.devices.length}
+          className={`${field} truncate text-left text-xs disabled:opacity-50 ${isLearning ? 'border-sky-400 text-sky-300' : ''}`}
+          title={b ? describeMidi(b) : undefined}
+        >
+          {isLearning ? (kind === 'appVolume' ? 'Move a fader…' : 'Press a button…') : b ? describeMidi(b) : kind === 'appVolume' ? 'Fader: learn' : 'Mute: learn'}
+        </button>
+        {b && !isLearning && (
+          <button onClick={() => update(c.id, kind === 'appVolume' ? { volume: null } : { mute: null })} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Clear">✕</button>
+        )}
+      </span>
+    )
+  }
+
+  return (
+    <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
+      <h3 className="text-sm font-semibold">App volume (FineTune)</h3>
+      {!status ? null : !status.available ? (
+        <p className="text-sm text-amber-400">
+          {status.reason} FineTune adds volume per app to macOS; get it from <span className="select-all font-mono">github.com/ronitsingh10/FineTune</span> or
+          with <span className="select-all font-mono">brew install --cask finetune</span>.
+        </p>
+      ) : (
+        <>
+          <p className="-mt-1 text-xs text-slate-500">
+            Give any app on this Mac a fader and a mute button. Uses FineTune {status.version} (keep it running in the menu bar). The slider
+            on each row tests it without a controller.
+          </p>
+          {m.appControls.map((c) => {
+            const options = apps.some((a) => a.bundleId === c.bundleId) ? apps : [{ name: c.name, bundleId: c.bundleId }, ...apps]
+            const level = levels[c.id] ?? 100
+            return (
+              <div key={c.id} className="flex flex-col gap-2 rounded-lg border border-slate-800 p-3">
+                <div className="grid grid-cols-[1fr_auto_auto] items-center gap-2">
+                  <select
+                    className={field}
+                    value={c.bundleId}
+                    onFocus={refreshApps}
+                    onChange={(e) => {
+                      const app = options.find((a) => a.bundleId === e.target.value)
+                      if (app) update(c.id, { bundleId: app.bundleId, name: app.name })
+                    }}
+                    aria-label="App"
+                  >
+                    {options.map((a) => <option key={a.bundleId} value={a.bundleId}>{a.name}</option>)}
+                  </select>
+                  <select className={`${field} w-28`} value={c.maxPercent} onChange={(e) => update(c.id, { maxPercent: Number(e.target.value) })} title="Volume at the top of the fader" aria-label="Fader top">
+                    {[100, 150, 200, 400].map((p) => <option key={p} value={p}>Top {p}%</option>)}
+                  </select>
+                  <button onClick={() => setControls(m.appControls.filter((x) => x.id !== c.id))} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Remove app">✕</button>
+                </div>
+                <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+                  {learnBtn(c, 'appVolume')}
+                  {learnBtn(c, 'appMute')}
+                  <button
+                    onClick={async () => setError(await api.toggleAppMute(c.bundleId))}
+                    className="rounded-md bg-slate-800 px-3 py-1.5 text-xs hover:bg-slate-700"
+                    title="Toggle mute now"
+                  >
+                    Mute
+                  </button>
+                </div>
+                <label className="flex items-center gap-3 text-xs text-slate-400">
+                  Test
+                  <input
+                    type="range"
+                    min={0}
+                    max={c.maxPercent}
+                    value={Math.min(level, c.maxPercent)}
+                    onChange={(e) => {
+                      const v = Number(e.target.value)
+                      setLevels({ ...levels, [c.id]: v })
+                      sendAppVolume(api, c.bundleId, v)
+                    }}
+                    className="flex-1 accent-sky-400"
+                    aria-label={`${c.name} volume`}
+                  />
+                  <span className="w-10 tabular-nums">{Math.round(Math.min(level, c.maxPercent))}%</span>
+                </label>
+              </div>
+            )
+          })}
+          <div className="flex items-center gap-3">
+            <button onClick={add} className={smallBtn}>+ Add app</button>
+            {!m.enabled && <span className="text-xs text-slate-500">Turn on MIDI above to learn faders. The test sliders work either way.</span>}
+          </div>
+          {error && <p className="text-xs text-red-400">{error}</p>}
+        </>
+      )}
+    </section>
+  )
+}
+
 /** Three tiny tiles that show what a style looks like. */
-function StylePreview({ minimal }: { minimal: boolean }) {
+function StylePreview({ style }: { style: TileStyle }) {
   const colors = ['#b91c1c', '#047857', '#6d28d9']
   return (
     <span className="flex shrink-0 gap-1" aria-hidden>
       {colors.map((c, i) =>
-        minimal ? (
-          <span key={c} className="relative h-9 w-11 overflow-hidden rounded border border-slate-700 bg-slate-900">
+        style !== 'colorful' ? (
+          <span
+            key={c}
+            className="relative h-9 w-11 overflow-hidden rounded border border-slate-700 bg-slate-900"
+            style={style === 'photo' ? { background: `linear-gradient(160deg, ${c}, #facc15 45%, #1e293b 46%)` } : undefined}
+          >
             <span className="absolute left-1 top-0.5 h-1 w-5 rounded-full bg-slate-300" />
             <svg className="absolute inset-x-0 top-3 h-4 w-full" viewBox="0 0 20 10" preserveAspectRatio="none">
               <path d={['M0,5 L3,3 L6,6 L9,2 L12,7 L15,4 L20,5 L15,6 L12,3 L9,8 L6,4 L3,7 L0,5Z', 'M0,5 L4,2 L8,4 L12,1 L16,5 L20,5 L16,5 L12,9 L8,6 L4,8 L0,5Z', 'M0,5 L5,4 L10,1 L15,4 L20,5 L15,6 L10,9 L5,6 L0,5Z'][i]} fill="var(--accent)" opacity={0.5} />
@@ -549,7 +704,7 @@ function ClicksTab({ state, api }: { state: AppState; api: DesktopApi }) {
         <h3 className="text-sm font-semibold">Clicking with a modifier</h3>
         {(Object.keys(MODIFIER_LABELS) as (keyof ClickSettings['modifiers'])[]).map((key) => (
           <label key={key} className="grid grid-cols-[14rem_1fr] items-center gap-3">
-            <span className="text-sm text-slate-200">{MODIFIER_LABELS[key]}</span>
+            <span className="text-sm text-slate-200">{MODIFIER_LABELS[key]!}</span>
             <select className={field} value={clicks.modifiers[key]} onChange={(e) => setMod(key, e.target.value as ClickMode)}>
               {Object.entries(CLICK_MODE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
@@ -653,7 +808,8 @@ function TestButton({ run }: { run: () => Promise<string | null> }) {
 }
 
 function LightingTab({ integrations, set, api }: TabProps) {
-  const { dmx, wled, soundSync } = integrations
+  const { dmx, wled, soundSync, flashSafe } = integrations
+  const setSafe = (patch: Partial<IntegrationSettings['flashSafe']>): void => set({ flashSafe: { ...flashSafe, ...patch } })
   const setSync = (patch: Partial<IntegrationSettings['soundSync']>): void => set({ soundSync: { ...soundSync, ...patch } })
   const setDmx = (patch: Partial<IntegrationSettings['dmx']>): void => set({ dmx: { ...dmx, ...patch } })
   const setWled = (list: WledDevice[]): void => set({ wled: list })
@@ -661,6 +817,28 @@ function LightingTab({ integrations, set, api }: TabProps) {
 
   return (
     <>
+      <section className={`flex flex-col gap-3 rounded-lg border p-3 ${flashSafe.enabled ? 'border-amber-500 bg-amber-950/30' : 'border-slate-800'}`}>
+        <h3 className="text-sm font-semibold">🛡 Flash-safe mode (for light-sensitive people)</h3>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={flashSafe.enabled} onChange={(e) => setSafe({ enabled: e.target.checked })} className="accent-amber-400" />
+          No flashing or sudden light changes
+        </label>
+        <div className="w-60">
+          <span className={label}>Fastest change (full off ↔ full on)</span>
+          <select className={field} value={flashSafe.rampMs} onChange={(e) => setSafe({ rampMs: Number(e.target.value) })}>
+            <option value={1000}>1 second</option>
+            <option value={2000}>2 seconds</option>
+            <option value={3000}>3 seconds</option>
+          </select>
+        </div>
+        <p className={hint}>
+          When on, every DMX light fades instead of jumping, whatever asks for the change (faders, scenes, cues, music mode), and strobe
+          channels stay at 0. Music mode swells instead of flashing, and color steps come at most every 2 seconds. WLED changes fade too,
+          WLED Sound Sync sends smoothed levels with no beats, and strobing WLED effects (Strobe, Blink, Lightning…) in tile actions become
+          solid color. WLED presets and the effect running on the strip itself can't be checked, so pick calm ones (Solid, Breathe, Colorloop).
+        </p>
+      </section>
+
       <section className="flex flex-col gap-3">
         <h3 className="text-sm font-semibold">💡 DMX</h3>
         <label className="flex items-center gap-2 text-sm">
@@ -695,6 +873,12 @@ function LightingTab({ integrations, set, api }: TabProps) {
           <TestButton run={() => api.testAction({ type: 'dmx', channels: range(1, 512, 0), fadeMs: 300 })} />
           <span className="text-xs text-slate-500">blackout</span>
         </div>
+        <p className={hint}>
+          {(dmx.fixtures ?? []).length
+            ? `${dmx.fixtures.length} light${dmx.fixtures.length === 1 ? '' : 's'} set up. `
+            : 'No lights set up yet. '}
+          Add your lights and move them live with 💡 Lights in the top bar, then save looks as scenes.
+        </p>
       </section>
 
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">

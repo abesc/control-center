@@ -4,6 +4,7 @@ import { type AppState, type ClickMode, type PlaybackState, type RemoteCommand, 
 import { AudioEngine } from '@/audio/engine'
 import { measureTile, needsMeasuring } from '@/audio/leveler'
 import { applyTheme } from './theme'
+import { useCues } from './useCues'
 
 const POLL_MS = 100
 const ERROR_TOAST_MS = 8000
@@ -93,11 +94,13 @@ export function useDesktop() {
   // Timed cues inside playing tracks fire device actions.
   useEffect(() => engine.onCue((_tileId, cue) => void api.runActionList(cue.actions)), [api, engine])
 
-  // WLED sound sync: stream the analysis of what's playing to the strips.
-  const sync = state?.settings.integrations.soundSync
+  // WLED Sound Sync and DMX music mode: stream the analysis of what's playing to main.
+  const syncOn = !!state?.settings.integrations.soundSync.enabled
+  const music = state?.settings.integrations.music
   useEffect(() => {
-    engine.setSoundFrameListener(sync?.enabled ? (frame) => api.sendSoundFrame(frame) : null, sync?.gain ?? 1)
-  }, [api, engine, sync?.enabled, sync?.gain])
+    engine.setSoundFrameListener(syncOn || music?.enabled ? (frame) => api.sendSoundFrame(frame) : null)
+  }, [api, engine, syncOn, music?.enabled])
+  useEffect(() => engine.setLightsSounds(music?.sounds ?? 'all'), [engine, music?.sounds])
 
   // Poll playback for progress bars and report it to the remote.
   useEffect(() => {
@@ -149,10 +152,17 @@ export function useDesktop() {
     if (clicks) engine.setClicks(clicks)
   }, [engine, clicks])
 
+  /** Bumped on every Fade All / Stop All (key, click, MIDI or tablet) so the button can flash. */
+  const [stopFlash, setStopFlash] = useState<{ hard: boolean; n: number }>({ hard: false, n: 0 })
   const stopAll = useCallback(
-    (hard = false) => engine.stopAll(hard ? 0 : (stateRef.current?.settings.fadeAllMs ?? 2000)),
+    (hard = false) => {
+      engine.stopAll(hard ? 0 : (stateRef.current?.settings.fadeAllMs ?? 2000))
+      setStopFlash((f) => ({ hard, n: f.n + 1 }))
+    },
     [engine]
   )
+
+  const cues = useCues({ api, engine, stateRef, state, trigger, stopAll })
 
   useEffect(
     () =>
@@ -162,8 +172,11 @@ export function useDesktop() {
         else if (cmd.type === 'seek') engine.seek(cmd.tileId, cmd.sec)
         else if (cmd.type === 'pauseResume') engine.togglePause(cmd.tileId)
         else if (cmd.type === 'stopTile') engine.stopTile(cmd.tileId)
+        else if (cmd.type === 'go') cues.go()
+        else if (cmd.type === 'cueStandby') cues.standbyAt(cmd.index)
+        else if (cmd.type === 'cueStep') cues.step(cmd.delta)
       }),
-    [api, engine, trigger, stopAll]
+    [api, engine, trigger, stopAll, cues.go, cues.standbyAt, cues.step]
   )
 
   const getWaveform = useCallback(
@@ -176,13 +189,24 @@ export function useDesktop() {
   const seek = useCallback((tileId: string, sec: number) => engine.seek(tileId, sec), [engine])
   const togglePause = useCallback((tileId: string) => engine.togglePause(tileId), [engine])
   const stopTile = useCallback((tileId: string) => engine.stopTile(tileId), [engine])
-  const previewFrom = useCallback((tileId: string, sec: number) => void engine.previewFrom(tileId, sec), [engine])
+  const getWaveView = useCallback(
+    (tileId: string) => {
+      const tile = stateRef.current?.tiles[tileId]
+      return tile ? engine.waveView(tile) : Promise.reject(new Error('unknown tile'))
+    },
+    [engine]
+  )
+  const previewFrom = useCallback(
+    (tileId: string, sec: number, until?: { sec: number; endFadeMs: number }) => void engine.previewFrom(tileId, sec, until),
+    [engine]
+  )
+  const previewPosition = useCallback((tileId: string) => engine.previewPosition(tileId), [engine])
   const stopPreview = useCallback((tileId: string) => engine.stopPreview(tileId), [engine])
 
   const dismissError = useCallback((id: number) => setErrors((e) => e.filter((x) => x.id !== id)), [])
 
   return {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
-    getWaveform, previewFrom, stopPreview, seek, togglePause, stopTile
+    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues
   }
 }

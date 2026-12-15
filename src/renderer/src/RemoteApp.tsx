@@ -3,6 +3,7 @@ import { BoardGrid } from '@/components/BoardGrid'
 import { NowPlaying } from '@/components/NowPlaying'
 import { VolumeSlider } from '@/components/VolumeSlider'
 import { useRemote } from '@/lib/useRemote'
+import { cueLabel } from '@shared/types'
 
 /** Tablet remote: pick a board, fire tiles, stop all, set volumes. Plays no audio itself. */
 export function RemoteApp() {
@@ -39,6 +40,8 @@ export function RemoteApp() {
   const boards = state.boards.filter((b) => !b.hidden)
   const board = boards.find((b) => b.id === activeId) ?? boards[0]
   const playingCount = Object.keys(playback).length
+  const cueList = state.cueLists.find((l) => l.id === state.activeCueListId)
+  const standbyCue = cueList?.cues[cueList.standby]
 
   return (
     <div className="flex h-full flex-col">
@@ -76,6 +79,26 @@ export function RemoteApp() {
             <button onClick={() => zoom(1)} className="h-8 w-8 rounded-md bg-slate-800 text-lg" aria-label="Bigger tiles">+</button>
           </div>
         </div>
+        {cueList && cueList.cues.length > 0 && (
+          <div className="flex items-stretch gap-2 border-t border-slate-800 pt-2">
+            <div className="flex min-w-0 flex-1 flex-col justify-center">
+              <span className="truncate text-xs uppercase tracking-wide text-slate-500">{cueList.name} · standby</span>
+              <span className="truncate font-medium">
+                {standbyCue ? `${cueList.standby + 1}. ${cueLabel(standbyCue, state.tiles)}` : 'End of list'}
+              </span>
+              {standbyCue?.notes && <span className="truncate text-xs text-amber-300">{standbyCue.notes}</span>}
+            </div>
+            <button onPointerDown={() => send({ type: 'cueStep', delta: -1 })} className="w-11 shrink-0 rounded-lg bg-slate-800 text-lg" aria-label="Previous cue">▲</button>
+            <button onPointerDown={() => send({ type: 'cueStep', delta: 1 })} className="w-11 shrink-0 rounded-lg bg-slate-800 text-lg" aria-label="Next cue">▼</button>
+            <button
+              onPointerDown={() => send({ type: 'go' })}
+              disabled={!standbyCue}
+              className="w-28 shrink-0 rounded-lg bg-emerald-600 py-3 text-xl font-black tracking-widest text-white disabled:bg-slate-800 disabled:text-slate-500"
+            >
+              GO
+            </button>
+          </div>
+        )}
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto p-4">
         {board ? (
@@ -87,6 +110,7 @@ export function RemoteApp() {
             displayDefaults={state.settings.tileDisplay}
             highlight={state.settings.playingHighlight}
             tileStyle={state.settings.tileStyle}
+            photoTile={state.settings.photoTile}
             spacing={state.settings.tileSpacing}
             onPress={(id) => send({ type: 'trigger', tileId: id })}
           />

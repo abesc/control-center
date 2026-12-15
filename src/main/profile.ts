@@ -9,7 +9,7 @@ import { AUDIO_EXTENSIONS } from '@shared/types'
  *
  *   manifest.json   what's inside (always first, so it can be read alone)
  *   settings.json   app settings, without secrets or this computer's audio devices
- *   layout.json     tiles, boards and scenes
+ *   layout.json     tiles, boards, scenes and cue lists
  *   images/…        tile pictures
  *   sounds/…        the sound library, folders included
  *

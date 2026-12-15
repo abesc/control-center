@@ -1,6 +1,7 @@
-import type { AppSettings, DeviceAction, Scene, SoundFrame, TileAction } from '@shared/types'
+import { type AppSettings, type DeviceAction, type Scene, type SoundFrame, type TileAction, fixtureEnd } from '@shared/types'
 import type { Store } from '../store'
 import { DmxOutput } from './dmx'
+import { MusicLights } from './music'
 import { runOutlet } from './outlets'
 import { SoundSync } from './soundsync'
 import { SpotifyClient } from './spotify'
@@ -14,6 +15,7 @@ export class Integrations {
   readonly dmx: DmxOutput
   readonly spotify: SpotifyClient
   readonly soundSync: SoundSync
+  readonly music: MusicLights
 
   constructor(
     private readonly store: Store,
@@ -22,15 +24,20 @@ export class Integrations {
     this.dmx = new DmxOutput(onError)
     this.spotify = new SpotifyClient(store)
     this.soundSync = new SoundSync(onError)
+    this.music = new MusicLights(this.dmx)
   }
 
   applySettings(settings: AppSettings): void {
     this.dmx.configure(settings.integrations.dmx)
-    this.soundSync.configure(settings.integrations.soundSync)
+    this.dmx.setFlashSafe(settings.integrations.flashSafe)
+    this.soundSync.configure(settings.integrations.soundSync, settings.integrations.flashSafe)
+    this.music.configure(settings.integrations)
   }
 
+  /** One frame of analysis from the desktop window: to WLED and to DMX music mode. */
   sendSoundFrame(frame: SoundFrame): void {
     this.soundSync.send(frame)
+    this.music.frame(frame)
   }
 
   /**
@@ -41,7 +48,9 @@ export class Integrations {
     const actions: Scene['actions'] = []
     const errors: string[] = []
     if (this.dmx.enabled) {
-      const channels = this.dmx.snapshot()
+      // Every patched light's channels too, so a capture right after a restart still holds them all.
+      const fixtures = this.store.settings.integrations.dmx.fixtures ?? []
+      const channels = this.dmx.snapshot(Math.max(0, ...fixtures.map(fixtureEnd)))
       if (channels.length) actions.push({ type: 'dmx', channels, fadeMs: 0 })
     }
     await Promise.all(
@@ -55,6 +64,22 @@ export class Integrations {
       })
     )
     return { actions, errors }
+  }
+
+  private effectNames = new Map<string, string[]>()
+
+  /** Whether a WLED effect strobes or blinks by design (checked by name, since ids differ between versions). */
+  private async flashingEffect(deviceId: string, effect: number): Promise<boolean> {
+    let names = this.effectNames.get(deviceId)
+    if (!names) {
+      try {
+        names = await this.effects(deviceId)
+        this.effectNames.set(deviceId, names)
+      } catch {
+        return false
+      }
+    }
+    return FLASHING_EFFECT.test(names[effect] ?? '')
   }
 
   async effects(deviceId: string): Promise<string[]> {
@@ -80,7 +105,12 @@ export class Integrations {
       case 'wled': {
         const device = integrations.wled.find((d) => d.id === action.deviceId)
         if (!device) throw new Error('WLED: choose a device for this action')
-        return runWled(device, action)
+        // Flash-safe: every WLED change fades over at least the safe ramp time.
+        const safe = integrations.flashSafe
+        if (!safe.enabled) return runWled(device, action)
+        let effect = action.effect
+        if (action.mode === 'color' && effect !== 0 && (await this.flashingEffect(device.id, effect))) effect = 0
+        return runWled(device, { ...action, effect, fadeMs: Math.max(action.fadeMs, safe.rampMs) })
       }
       case 'outlet': {
         const device = integrations.outlets.find((d) => d.id === action.deviceId)
@@ -89,6 +119,15 @@ export class Integrations {
       }
       case 'spotify':
         return this.spotify.run(action, integrations.spotify.deviceId)
+      case 'music': {
+        const { integrations: current } = this.store.settings
+        const music = current.music
+        const enabled = action.state === 'toggle' ? !music.enabled : action.state === 'on'
+        if (enabled && !this.dmx.enabled) throw new Error('DMX is turned off (Settings → Lighting)')
+        if (enabled && !music.fixtureIds.length) throw new Error('Music lights: choose lights in 💡 Lights → Music first')
+        this.store.updateSettings({ integrations: { ...current, music: { ...music, enabled, ...(action.style ? { style: action.style } : {}) } } })
+        return
+      }
       case 'scene': {
         const scene = this.store.scenes.find((s) => s.id === action.sceneId)
         if (!scene) throw new Error('Scene: choose a scene for this action')
@@ -107,10 +146,14 @@ export class Integrations {
   }
 
   close(): void {
+    this.music.close()
     this.dmx.close()
     this.soundSync.close()
   }
 }
+
+/** WLED effects that strobe, blink or flash; swapped for solid color in flash-safe mode. */
+const FLASHING_EFFECT = /strobe|blink|lightning|flash|police|fireworks starburst|sparkle dark|glitter/i
 
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)

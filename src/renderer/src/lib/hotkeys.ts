@@ -23,7 +23,8 @@ export function formatHotkey(combo: string): string {
 
 /** Keys the app uses itself and that tiles can't take. */
 export const RESERVED_HOTKEYS = new Set([
-  'Escape', 'Shift+Escape',
+  // Stop All and Fade All
+  'Escape', 'Backquote',
   // zoom
   'Meta+Equal', 'Meta+Minus', 'Meta+Digit0', 'Ctrl+Equal', 'Ctrl+Minus', 'Ctrl+Digit0',
   // board list

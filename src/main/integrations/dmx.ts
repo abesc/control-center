@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { createSocket, type Socket } from 'node:dgram'
-import type { IntegrationSettings } from '@shared/types'
+import type { FlashSafeSettings, IntegrationSettings } from '@shared/types'
 
 type DmxConfig = IntegrationSettings['dmx']
 
@@ -27,6 +27,17 @@ export class DmxOutput {
   private timer: NodeJS.Timeout | null = null
   private config: DmxConfig | null = null
   private readonly values = new Uint8Array(512)
+  /**
+   * Values that win over `values` on the wire (music mode). The base values
+   * underneath stay untouched, so faders and scenes still edit them and they
+   * come back when the overlay is cleared.
+   */
+  private overlay = new Map<number, number>()
+  private readonly out = new Uint8Array(512)
+  /** What was last sent; in flash-safe mode it moves toward the target at a limited rate. */
+  private readonly sent = new Float32Array(512)
+  private readonly sentBytes = new Uint8Array(512)
+  private safe: FlashSafeSettings = { enabled: false, rampMs: 1000 }
   private readonly fades = new Map<number, Fade>()
   private readonly cid = randomBytes(16)
   private sequence = 0
@@ -70,8 +81,78 @@ export class DmxOutput {
    * Every channel from 1 up to the highest one ever set, zeros included, so
    * recalling a captured scene turns off what was off as well.
    */
-  snapshot(): { channel: number; value: number }[] {
-    return Array.from({ length: this.highest }, (_, i) => ({ channel: i + 1, value: this.fades.get(i)?.to ?? this.values[i] }))
+  snapshot(minChannels = 0): { channel: number; value: number }[] {
+    const length = Math.min(512, Math.max(this.highest, minChannels))
+    return Array.from({ length }, (_, i) => ({ channel: i + 1, value: this.fades.get(i)?.to ?? this.values[i] }))
+  }
+
+  /** All 512 values as they are this moment (mid-fade included), for the live faders. */
+  current(): number[] {
+    return Array.from(this.values)
+  }
+
+  /** All 512 values as they go out: music overlay, flash-safe limits and ramps included. */
+  output(): number[] {
+    return Array.from(this.sentBytes)
+  }
+
+  setFlashSafe(safe: FlashSafeSettings): void {
+    this.safe = safe
+    this.dirty = true
+  }
+
+  /** Base value (0-255) of a 1-based channel, as faders and scenes left it. */
+  base(channel: number): number {
+    return this.values[channel - 1] ?? 0
+  }
+
+  /** Replace the overlay: these channels (1-based) send these values until cleared. */
+  setOverlay(channels: Map<number, number>): void {
+    const next = new Map<number, number>()
+    for (const [ch, v] of channels) if (ch >= 1 && ch <= 512) next.set(ch - 1, Math.max(0, Math.min(255, Math.round(v))))
+    this.overlay = next
+    this.dirty = true
+  }
+
+  clearOverlay(): void {
+    if (!this.overlay.size) return
+    this.overlay = new Map()
+    this.dirty = true
+  }
+
+  /** The target output: base values with the overlay on top; strobes held off in flash-safe mode. */
+  private wire(): Uint8Array {
+    this.out.set(this.values)
+    for (const [i, v] of this.overlay) this.out[i] = v
+    if (this.safe.enabled) {
+      for (const f of this.config?.fixtures ?? []) {
+        f.channels.forEach((role, k) => {
+          const i = f.address + k - 1
+          if (role === 'strobe' && i >= 0 && i < 512) this.out[i] = 0
+        })
+      }
+    }
+    return this.out
+  }
+
+  /**
+   * Move what's sent toward the target. Normally that's a jump; in flash-safe
+   * mode no channel moves more than a full swing per rampMs, whatever asked
+   * for the change (faders, scenes, cues, music). Returns true if anything moved.
+   */
+  private advance(): boolean {
+    const target = this.wire()
+    const step = this.safe.enabled ? (255 * FRAME_MS) / Math.max(200, this.safe.rampMs) : 256
+    let moved = false
+    for (let i = 0; i < 512; i++) {
+      const d = target[i] - this.sent[i]
+      if (d === 0) continue
+      this.sent[i] = Math.abs(d) <= step ? target[i] : this.sent[i] + Math.sign(d) * step
+      const b = Math.round(this.sent[i])
+      if (b !== this.sentBytes[i]) moved = true
+      this.sentBytes[i] = b
+    }
+    return moved
   }
 
   /** Set channels (1-based) to values (0-255), fading over fadeMs. */
@@ -99,6 +180,7 @@ export class DmxOutput {
       if (t >= 1) this.fades.delete(i)
       this.dirty = true
     }
+    if (this.advance()) this.dirty = true
     if (!this.ready || !this.socket || !this.config) return
     if (!this.dirty && now - this.lastSend < KEEPALIVE_MS) return
     this.dirty = false
@@ -122,7 +204,7 @@ export class DmxOutput {
     b[13] = 0 // physical port
     b.writeUInt16LE(universe & 0x7fff, 14) // SubUni + Net
     b.writeUInt16BE(512, 16)
-    Buffer.from(this.values).copy(b, 18)
+    Buffer.from(this.sentBytes).copy(b, 18)
     return b
   }
 
@@ -150,7 +232,7 @@ export class DmxOutput {
     b.writeUInt16BE(0x0001, 121) // address increment
     b.writeUInt16BE(513, 123) // property value count: start code + 512
     b[125] = 0x00 // DMX start code
-    Buffer.from(this.values).copy(b, 126)
+    Buffer.from(this.sentBytes).copy(b, 126)
     return b
   }
 }

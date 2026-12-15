@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type AppState, type MidiBinding, type PlaybackState, sameMidiControl } from '@shared/types'
 import type { DesktopApi } from '../../../preload/api'
+import { sendAppVolume } from './appVolume'
 
 /** What the next MIDI message will be bound to. */
 export type MidiLearnTarget =
   | { kind: 'tile'; tileId: string }
   | { kind: 'stopAll' }
   | { kind: 'fadeAll' }
+  | { kind: 'go' }
+  | { kind: 'cuePrevious' }
+  | { kind: 'appVolume'; id: string }
+  | { kind: 'appMute'; id: string }
   | { kind: 'masterVolume' }
   | { kind: 'cueVolume' }
 
@@ -24,6 +29,8 @@ interface Options {
   trigger: (tileId: string) => void
   /** hard: cut at once (Stop All); otherwise fade (Fade All). */
   stopAll: (hard?: boolean) => void
+  /** Cue list: GO, or step standby back one. */
+  cueCommand: (cmd: 'go' | 'previous') => void
   /** Called after a tile is given a pad or key (mapping mode uses it to move on). */
   onTileLearned?: (tileId: string) => void
 }
@@ -38,13 +45,13 @@ export function shortMidi(b: MidiBinding): string {
   return b.kind === 'note' ? `${NOTE_NAMES[b.number % 12]}${Math.floor(b.number / 12) - 1} · ${b.number}` : `CC ${b.number}`
 }
 
-export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned }: Options) {
+export function useMidi({ api, state, playback, trigger, stopAll, cueCommand, onTileLearned }: Options) {
   const [access, setAccess] = useState<MIDIAccess | null>(null)
   const [devices, setDevices] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [learning, setLearning] = useState<MidiLearnTarget | null>(null)
-  const latest = useRef({ state, trigger, stopAll, learning, api, onTileLearned })
-  latest.current = { state, trigger, stopAll, learning, api, onTileLearned }
+  const latest = useRef({ state, trigger, stopAll, cueCommand, learning, api, onTileLearned })
+  latest.current = { state, trigger, stopAll, cueCommand, learning, api, onTileLearned }
   const ccValues = useRef(new Map<string, number>())
 
   const enabled = state?.settings.midi.enabled ?? false
@@ -84,12 +91,21 @@ export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned 
       const isCC = status === 0xb0
       if (!isNoteOn && !isCC) return
       const binding: MidiBinding = { kind: isCC ? 'cc' : 'note', channel, number, device }
-      const { state: st, trigger: fire, stopAll: stop, learning: learn, api: a, onTileLearned: learned } = latest.current
+      const { state: st, trigger: fire, stopAll: stop, cueCommand: cue, learning: learn, api: a, onTileLearned: learned } = latest.current
       if (!st) return
 
       if (learn) {
         // Volumes need a fader or knob (CC); everything else takes a note or a CC button.
-        if ((learn.kind === 'masterVolume' || learn.kind === 'cueVolume') && !isCC) return
+        if ((learn.kind === 'masterVolume' || learn.kind === 'cueVolume' || learn.kind === 'appVolume') && !isCC) return
+        if (learn.kind === 'appVolume' || learn.kind === 'appMute') {
+          const field = learn.kind === 'appVolume' ? 'volume' : 'mute'
+          const id = learn.id
+          void a.updateSettings({
+            midi: { ...st.settings.midi, appControls: st.settings.midi.appControls.map((c) => (c.id === id ? { ...c, [field]: binding } : c)) }
+          })
+          setLearning(null)
+          return
+        }
         if (learn.kind === 'tile') {
           // One pad, one tile: giving a pad to this tile takes it off any other.
           for (const other of Object.values(st.tiles)) {
@@ -112,11 +128,23 @@ export function useMidi({ api, state, playback, trigger, stopAll, onTileLearned 
         ccValues.current.set(key, value)
         if (m.masterVolume && sameMidiControl(m.masterVolume, binding)) return void a.updateSettings({ masterVolume: value / 127 })
         if (m.cueVolume && sameMidiControl(m.cueVolume, binding)) return void a.updateSettings({ cueVolume: value / 127 })
+        // App volume faders (FineTune).
+        let handled = false
+        for (const c of m.appControls) {
+          if (c.volume && sameMidiControl(c.volume, binding)) {
+            sendAppVolume(a, c.bundleId, (value / 127) * c.maxPercent)
+            handled = true
+          }
+        }
+        if (handled) return
         // A CC used as a button fires as it crosses the middle going up.
         if (!(prev < 64 && value >= 64)) return
       }
+      for (const c of m.appControls) if (c.mute && sameMidiControl(c.mute, binding)) void a.toggleAppMute(c.bundleId)
       if (m.stopAll && sameMidiControl(m.stopAll, binding)) return stop(true)
       if (m.fadeAll && sameMidiControl(m.fadeAll, binding)) return stop(false)
+      if (m.go && sameMidiControl(m.go, binding)) return cue('go')
+      if (m.cuePrevious && sameMidiControl(m.cuePrevious, binding)) return cue('previous')
       for (const tile of Object.values(st.tiles)) {
         if (tile.midi && sameMidiControl(tile.midi, binding)) fire(tile.id)
       }

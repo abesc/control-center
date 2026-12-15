@@ -20,16 +20,21 @@ The builds aren't code-signed yet, so the first launch needs one extra click:
 - **Boards are folders.** Choose a sound folder in Settings. Every subfolder becomes a board, and new files show up automatically. Your audio files are never modified.
 - **Tiles:** a picture (from a file or a free-licensed image found online), an emoji, a name and the file name, each turned on or off. Colors and sizes can be set per tile, and tiles can be dragged into any order. Zoom with − / +, ⌘+ / ⌘−, or a trackpad pinch.
 - **Playback:** decide what clicking a playing sound does (restart, pause, stop, fade, play another copy), per tile or as a default for short and long sounds. Modifier clicks can be set too; the defaults are ⌘-click to stop and right-click to preview in headphones.
+- **Copy to another board:** in Edit mode, drag a tile onto a board in the sidebar, or use Copy to board… in the tile editor. The sound file is copied into that board's folder too.
 - **Trim:** drag handles on a waveform to cut a sound shorter, with an optional fade at the end.
 - **Auto-level:** every sound is played at the same average loudness (EBU R128).
 - **Now playing:** a timeline for each long sound that's playing, so you can jump ahead, pause or stop.
 - **Two outputs:** the room (main) and headphones (cue) for previewing.
-- **Fade All and Stop All:** Fade All (or Esc) fades every sound out over a time you set; Stop All (or Shift+Esc) cuts at once.
+- **Fade All and Stop All:** Fade All (or the ` key) fades every sound out over a time you set; Stop All (or Esc) cuts at once.
+- **Cue list:** line up sounds and lighting changes in running order, then press GO (or Space while the list is open). Cues can fade or cut what's playing, and can GO the next cue on their own, after a wait or when their sound ends. GO also works from the tablet, a MIDI pad, or Companion (`/api/go`, `/api/cue/next`, `/api/cue/previous`).
 - **Tablet remote and Bitfocus Companion:** open the address shown in Settings → Remote on any device on the same network. The password defaults to `123`.
+- **Trim timeline:** Edit → ✂ Trim sounds opens a wide, zoomable waveform. Click tiles one after another to trim them to the millisecond; the files aren't changed.
 - **USB MIDI:** "learn" a pad for any tile. Map stop-all and volume faders, and pads can light up while their sound plays.
 - **Lights and more:**
   - DMX (Art-Net or sACN)
   - WLED, including music sync through WLED's audio-reactive effects
+  - DMX music mode: chosen lights follow the music (follow, pulse, color step or spectrum), with no microphone
+  - Flash-safe mode for light-sensitive people: no flashing, strobes or sudden changes
   - Shelly, Tasmota, Kasa and Sonoff outlets
   - Spotify
   - Scenes that save and recall a lighting setup

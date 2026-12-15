@@ -50,8 +50,10 @@ export interface ClickSettings {
     shift: ClickMode
     /** ⌥ Option on Mac, Alt on Windows. */
     alt: ClickMode
-    /** Right-click (or Ctrl-click on Mac). */
+    /** Right-click. */
     right: ClickMode
+    /** ⌃ Control-click on a Mac (on Windows, Ctrl is the primary modifier). */
+    control: ClickMode
   }
 }
 
@@ -79,7 +81,12 @@ export interface AudioAction {
   trimEndSec?: number | null
   /** Fade out over this long before the trimmed end. */
   endFadeMs?: number
+  /** Whether this sound drives music lights (DMX music mode and WLED Sound Sync). Absent: 'auto'. */
+  lights?: SoundLights
 }
+
+/** 'auto' follows Settings → Lighting → "Sounds that drive the lights". */
+export type SoundLights = 'auto' | 'always' | 'never'
 
 /** The part of the file a tile plays: [start, end]; end null means the file's end. */
 export function trimOf(action: AudioAction | undefined): [number, number | null] {
@@ -146,8 +153,15 @@ export interface SceneAction {
   fadeMs: number | null
 }
 
+/** Turn DMX music mode on or off; style, when set, switches the look too. */
+export interface MusicAction {
+  type: 'music'
+  state: SwitchState
+  style: MusicStyle | null
+}
+
 /** Actions that run in the main process and talk to hardware or services. */
-export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction
+export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction
 
 /** A saved lighting setup: a named list of actions, recalled together. */
 export interface Scene {
@@ -160,12 +174,68 @@ export interface Scene {
 
 export type TileAction = AudioAction | DeviceAction
 
+/** What happens to sounds already playing when a cue fires. */
+export type CueStopOthers = 'none' | 'fade' | 'stop'
+
+export const CUE_STOP_LABELS: Record<CueStopOthers, string> = {
+  none: 'Keep playing',
+  fade: 'Fade out (Fade All time)',
+  stop: 'Cut at once'
+}
+
+/**
+ * After a cue fires: wait for the next GO, or GO the next cue by itself,
+ * waitSec after this cue starts, or waitSec after its sound ends.
+ */
+export type CueContinue = 'manual' | 'afterStart' | 'afterEnd'
+
+export const CUE_CONTINUE_LABELS: Record<CueContinue, string> = {
+  manual: 'Wait for GO',
+  afterStart: 'Auto-GO the next cue after this one starts',
+  afterEnd: 'Auto-GO the next cue after this sound ends'
+}
+
+/** One step in a cue list: play a tile's sound and/or run device actions. */
+export interface Cue {
+  id: string
+  /** '' shows the tile's title. */
+  label: string
+  /** For the operator, e.g. "when the speaker says welcome". */
+  notes: string
+  /** Tile to play (from the top, with its own lights and outlets); null for a cue that only runs actions. */
+  tileId: string | null
+  stopOthers: CueStopOthers
+  /** Lights, WLED, outlets, Spotify or scenes, run as the cue fires. */
+  actions: DeviceAction[]
+  continue: CueContinue
+  /** Seconds to wait before an auto-GO. */
+  waitSec: number
+}
+
+/** An ordered show: GO fires the standby cue and moves standby down one. */
+export interface CueList {
+  id: string
+  name: string
+  cues: Cue[]
+  /** Index of the cue the next GO fires; cues.length means the list is done. */
+  standby: number
+}
+
+export function cueLabel(cue: Cue, tiles: Record<string, Tile>): string {
+  if (cue.label.trim()) return cue.label
+  const tile = cue.tileId ? tiles[cue.tileId] : undefined
+  if (tile) return `${tile.emoji ? `${tile.emoji} ` : ''}${tile.title}`
+  if (cue.actions.length) return cue.actions.map((a) => ACTION_LABELS[a.type]).join(', ')
+  return 'Empty cue'
+}
+
 export const ACTION_LABELS: Record<DeviceAction['type'], string> = {
   scene: 'Scene',
   dmx: 'DMX lighting',
   wled: 'WLED',
   outlet: 'Smart outlet',
-  spotify: 'Spotify'
+  spotify: 'Spotify',
+  music: 'Music lights'
 }
 
 export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
@@ -173,7 +243,143 @@ export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
   dmx: '💡',
   wled: '🌈',
   outlet: '🔌',
-  spotify: '🟢'
+  spotify: '🟢',
+  music: '🎵'
+}
+
+/**
+ * How DMX lights follow the music.
+ * follow: brightness follows the level, colors stay as set.
+ * pulse: the set colors flash on each beat.
+ * step: each beat moves the lights to the next palette color (a chase across lights).
+ * spectrum: bass, mids and highs drive red, green and blue.
+ */
+export type MusicStyle = 'follow' | 'pulse' | 'step' | 'spectrum'
+
+export const MUSIC_STYLE_LABELS: Record<MusicStyle, string> = {
+  follow: 'Follow the level',
+  pulse: 'Pulse on the beat',
+  step: 'Color step on the beat',
+  spectrum: 'Spectrum (bass/mid/high → R/G/B)'
+}
+
+export interface MusicLightsSettings {
+  /** Music mode is running. */
+  enabled: boolean
+  /** Fixtures (Fixture.id) that follow the music. */
+  fixtureIds: string[]
+  style: MusicStyle
+  /** What brightness follows in 'follow' and 'step', and for dimmer-only lights. */
+  drive: 'bass' | 'volume'
+  /** Lowest brightness, 0..100 %, so lights never go fully dark between beats. */
+  floor: number
+  /** Multiplies the analysed levels; 0.3..3. */
+  sensitivity: number
+  /** #rrggbb colors for 'step' (and for black lights in 'follow' and 'pulse'). */
+  palette: string[]
+  /** Which sounds drive the lights (WLED Sound Sync too); a sound's own setting overrides it. */
+  sounds: 'all' | 'long'
+}
+
+/**
+ * Flash-safe mode. Every DMX channel changes no faster than a full swing over
+ * rampMs (so at most one full flash every 2 × rampMs, well under the 3 flashes
+ * a second that photosensitivity guidelines set as the limit), strobe channels
+ * stay at 0, WLED actions fade over at least rampMs, and WLED Sound Sync gets
+ * smoothed levels with no beat flags.
+ */
+export interface FlashSafeSettings {
+  enabled: boolean
+  rampMs: number
+}
+
+export const DEFAULT_MUSIC_PALETTE = ['#ff0040', '#ff8000', '#ffe000', '#00ff60', '#00b0ff', '#8040ff']
+
+/** Whether a sound feeds the music-light analysis. */
+export function drivesLights(tile: Tile, sounds: MusicLightsSettings['sounds']): boolean {
+  const mode = tile.actions.find((a): a is AudioAction => a.type === 'audio')?.lights ?? 'auto'
+  if (mode !== 'auto') return mode === 'always'
+  return sounds === 'all' || isLongSound(tile)
+}
+
+/** What one DMX channel of a light does. */
+export type FixtureChannel = 'dimmer' | 'red' | 'green' | 'blue' | 'white' | 'amber' | 'uv' | 'strobe' | 'other'
+
+export const FIXTURE_CHANNEL_LABELS: Record<FixtureChannel, string> = {
+  dimmer: 'Dimmer',
+  red: 'Red',
+  green: 'Green',
+  blue: 'Blue',
+  white: 'White',
+  amber: 'Amber',
+  uv: 'UV',
+  strobe: 'Strobe',
+  other: 'Other'
+}
+
+/** Short fader caption. */
+export const FIXTURE_CHANNEL_SHORT: Record<FixtureChannel, string> = {
+  dimmer: 'DIM', red: 'R', green: 'G', blue: 'B', white: 'W', amber: 'A', uv: 'UV', strobe: 'STR', other: '·'
+}
+
+/** A light on the DMX universe: channels in order from its start address. */
+export interface Fixture {
+  id: string
+  name: string
+  /** First DMX channel, 1-512 (the address set on the light). */
+  address: number
+  channels: FixtureChannel[]
+}
+
+export const FIXTURE_PRESETS: { name: string; channels: FixtureChannel[] }[] = [
+  { name: 'Dimmer (1 ch)', channels: ['dimmer'] },
+  { name: 'RGB (3 ch)', channels: ['red', 'green', 'blue'] },
+  { name: 'RGBW (4 ch)', channels: ['red', 'green', 'blue', 'white'] },
+  { name: 'Dimmer + RGB (4 ch)', channels: ['dimmer', 'red', 'green', 'blue'] },
+  { name: 'Dimmer + RGBW (5 ch)', channels: ['dimmer', 'red', 'green', 'blue', 'white'] }
+]
+
+export function fixturePresetName(channels: FixtureChannel[]): string | null {
+  return FIXTURE_PRESETS.find((p) => p.channels.join() === channels.join())?.name ?? null
+}
+
+/** Last channel a fixture uses. */
+export function fixtureEnd(f: Fixture): number {
+  return f.address + f.channels.length - 1
+}
+
+/** "Stage left · Red" for a DMX channel, or null if no fixture uses it. */
+export function describeDmxChannel(fixtures: Fixture[], channel: number): string | null {
+  for (const f of fixtures) {
+    const i = channel - f.address
+    if (i >= 0 && i < f.channels.length) return `${f.name} · ${FIXTURE_CHANNEL_LABELS[f.channels[i]]}`
+  }
+  return null
+}
+
+/**
+ * DMX values for a color on a fixture. RGBW lights take the shared white part
+ * on their white channel, which looks cleaner than mixing it from R, G and B.
+ */
+export function colorChannels(f: Fixture, hex: string): { channel: number; value: number }[] {
+  let r = parseInt(hex.slice(1, 3), 16)
+  let g = parseInt(hex.slice(3, 5), 16)
+  let b = parseInt(hex.slice(5, 7), 16)
+  const out: { channel: number; value: number }[] = []
+  const has = (role: FixtureChannel): boolean => f.channels.includes(role)
+  let w = 0
+  if (has('white') && (has('red') || has('green') || has('blue'))) {
+    w = Math.min(r, g, b)
+    r -= w
+    g -= w
+    b -= w
+  } else if (has('white')) w = Math.max(r, g, b)
+  const values: Partial<Record<FixtureChannel, number>> = { red: r, green: g, blue: b, white: w }
+  f.channels.forEach((role, i) => {
+    const v = values[role]
+    if (v !== undefined) out.push({ channel: f.address + i, value: v })
+  })
+  return out
 }
 
 export interface WledDevice {
@@ -208,6 +414,8 @@ export interface IntegrationSettings {
     /** Art-Net: target IP or broadcast address. sACN: blank for multicast. */
     host: string
     universe: number
+    /** The lights on this universe, for the live faders. */
+    fixtures: Fixture[]
   }
   wled: WledDevice[]
   outlets: OutletDevice[]
@@ -220,6 +428,10 @@ export interface IntegrationSettings {
     /** Multiplies levels before sending, for quiet or loud mixes. */
     gain: number
   }
+  /** DMX lights following the music, from the same analysis as WLED Sound Sync. */
+  music: MusicLightsSettings
+  /** For light-sensitive people: no sudden light changes anywhere. */
+  flashSafe: FlashSafeSettings
   spotify: {
     /** From the user's own app at developer.spotify.com. */
     clientId: string
@@ -259,6 +471,8 @@ export interface Tile {
   imageCredit?: string
   /** Chosen by the automatic lookup (so a later lookup may replace it). */
   imageAuto?: boolean
+  /** Left off the board (and the tablet). Its hotkey and MIDI pad still work; the file is untouched. */
+  hidden?: boolean
   /** USB MIDI pad, key or button that fires this tile. */
   midi?: MidiBinding
   /** What the tile shows; absent uses Settings → Appearance. */
@@ -340,6 +554,8 @@ export interface BoardSettings {
   order: string[]
   volume: number
   columns: number
+  /** Place in the board list. Boards without one come after, by folder name. */
+  rank?: number
   /** Made in the app, so it is shown even with no tiles. */
   created?: boolean
   /** Left out of the sidebar and the tablet's board list. Its tiles still answer hotkeys and MIDI. */
@@ -362,7 +578,7 @@ export interface AppSettings {
   cueDeviceId: string
   masterVolume: number
   cueVolume: number
-  /** How long Fade All (and Esc) takes. Stop All cuts at once. */
+  /** How long Fade All (and the ` key) takes. Stop All (Esc) cuts at once. */
   fadeAllMs: number
   /** Combine left and right into one channel, sent to both speakers. Files are untouched. */
   mono: { main: boolean; cue: boolean }
@@ -372,7 +588,9 @@ export interface AppSettings {
   theme: ThemeSettings
   tileDisplay: TileDisplay
   /** How tiles are drawn. Only the look changes; tile colors and pictures are kept either way. */
-  tileStyle: 'colorful' | 'minimal'
+  tileStyle: TileStyle
+  /** How strong the picture and the waveform are in the 'photo' style. */
+  photoTile: PhotoTileSettings
   /** Space between tiles, as a share of tile width so it scales with zoom. */
   tileSpacing: TileSpacing
   playingHighlight: PlayingHighlight
@@ -389,6 +607,9 @@ export interface AppState {
   remoteUrls: string[]
   spotify: { connected: boolean; user: string | null }
   scenes: Scene[]
+  cueLists: CueList[]
+  /** The list GO (Space, the tablet, Companion, MIDI) runs. */
+  activeCueListId: string | null
   /** Which image search the app uses: Brave with a key, otherwise Wikimedia. */
   imageSearch: 'brave' | 'wikimedia'
 }
@@ -429,6 +650,10 @@ export type RemoteCommand =
   | { type: 'seek'; tileId: string; sec: number }
   | { type: 'pauseResume'; tileId: string }
   | { type: 'stopTile'; tileId: string }
+  /** Cue list: fire the standby cue of the active list; move standby to a cue, or by a step. */
+  | { type: 'go' }
+  | { type: 'cueStandby'; index: number }
+  | { type: 'cueStep'; delta: number }
 
 /** WebSocket messages, server to client. */
 export type ServerMessage =
@@ -467,15 +692,37 @@ export interface MidiBinding {
   device: string | null
 }
 
+/**
+ * A fader and/or button for one app's volume through FineTune (macOS per-app
+ * volume, controlled with finetune:// URLs). Only on a Mac with FineTune.
+ */
+export interface AppVolumeControl {
+  id: string
+  /** macOS bundle ID, e.g. com.spotify.client */
+  bundleId: string
+  name: string
+  /** CC fader for the volume. */
+  volume: MidiBinding | null
+  /** Pad or button that toggles mute. */
+  mute: MidiBinding | null
+  /** Fader top: 100 = normal, up to 400 with FineTune's boost. */
+  maxPercent: number
+}
+
 export interface MidiSettings {
   enabled: boolean
   /** Light pads on the controller while their tile plays (note on/off back to it). */
   feedback: boolean
   stopAll: MidiBinding | null
   fadeAll: MidiBinding | null
+  /** Cue list: fire the standby cue, and step standby back one. */
+  go: MidiBinding | null
+  cuePrevious: MidiBinding | null
   /** Faders or knobs (CC) for volumes. */
   masterVolume: MidiBinding | null
   cueVolume: MidiBinding | null
+  /** Per-app volume faders and mute buttons through FineTune. */
+  appControls: AppVolumeControl[]
 }
 
 export function sameMidiControl(a: MidiBinding, b: MidiBinding): boolean {
@@ -483,6 +730,14 @@ export function sameMidiControl(a: MidiBinding, b: MidiBinding): boolean {
 }
 
 /** Which parts of a tile are visible. Any combination works. */
+export type TileStyle = 'colorful' | 'minimal' | 'photo'
+
+/** Opacity in percent. */
+export interface PhotoTileSettings {
+  image: number
+  wave: number
+}
+
 export interface TileDisplay {
   image: boolean
   emoji: boolean
@@ -543,20 +798,32 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: { background: '#0b0f17', accent: '#38bdf8' },
   tileDisplay: DEFAULT_TILE_DISPLAY,
   tileStyle: 'colorful',
+  photoTile: { image: 75, wave: 50 },
   tileSpacing: 'normal',
   playingHighlight: { color: '#22c55e', style: 'both' },
-  midi: { enabled: true, feedback: true, stopAll: null, fadeAll: null, masterVolume: null, cueVolume: null },
+  midi: { enabled: true, feedback: true, stopAll: null, fadeAll: null, go: null, cuePrevious: null, masterVolume: null, cueVolume: null, appControls: [] },
   clicks: {
     shortSecondClick: 'restart',
     longSecondClick: 'fadeOut',
-    modifiers: { primary: 'stop', shift: 'fadeOut', alt: 'preview', right: 'preview' }
+    modifiers: { primary: 'stop', shift: 'fadeOut', alt: 'preview', right: 'preview', control: 'edit' }
   },
   remote: { enabled: true, port: 7420, password: '123' },
   integrations: {
-    dmx: { enabled: false, protocol: 'artnet', host: '', universe: 0 },
+    dmx: { enabled: false, protocol: 'artnet', host: '', universe: 0, fixtures: [] },
     wled: [],
     outlets: [],
     soundSync: { enabled: false, host: '', port: 11988, gain: 1 },
+    music: {
+      enabled: false,
+      fixtureIds: [],
+      style: 'pulse',
+      drive: 'bass',
+      floor: 15,
+      sensitivity: 1,
+      palette: DEFAULT_MUSIC_PALETTE,
+      sounds: 'all'
+    },
+    flashSafe: { enabled: false, rampMs: 1000 },
     spotify: { clientId: '', deviceId: '' }
   }
 }

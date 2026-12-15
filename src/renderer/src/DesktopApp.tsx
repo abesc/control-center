@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Board, Tile } from '@shared/types'
 import { BoardGrid } from '@/components/BoardGrid'
+import { CueListPanel } from '@/components/CueListPanel'
+import { LightsDock } from '@/components/LightsDock'
 import { ScenesDialog } from '@/components/ScenesDialog'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { Sidebar } from '@/components/Sidebar'
 import { TileEditor } from '@/components/TileEditor'
+import { TrimDock } from '@/components/TrimDock'
 import { VolumeSlider } from '@/components/VolumeSlider'
 import { NowPlaying } from '@/components/NowPlaying'
 import { clickModeFor } from '@/lib/clicks'
@@ -19,13 +22,37 @@ const MAX_COLUMNS = 16
 export function DesktopApp() {
   const {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
-    getWaveform, previewFrom, stopPreview, seek, togglePause, stopTile
+    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues
   } = useDesktop()
+  const fadeBtn = useRef<HTMLButtonElement>(null)
+  const stopBtn = useRef<HTMLButtonElement>(null)
+  // Flash the button that just ran, so it's clear the keypress (or pad, or tablet) worked.
+  useEffect(() => {
+    if (!stopFlash.n) return
+    const btn = stopFlash.hard ? stopBtn.current : fadeBtn.current
+    btn?.animate(
+      [
+        { filter: 'brightness(2.2)', boxShadow: '0 0 0 4px #ffffff, 0 0 24px 6px rgba(255,255,255,0.6)', transform: 'scale(1.08)' },
+        { filter: 'brightness(1)', boxShadow: '0 0 0 0 transparent', transform: 'scale(1)' }
+      ],
+      { duration: 500, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
+    )
+  }, [stopFlash])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Edit mode's trim timeline: clicking a tile loads it there instead of in the tile editor.
+  const [trimOn, setTrimOn] = useState(false)
+  const trimming = editing && trimOn
+  useEffect(() => {
+    if (!editing) setTrimOn(false)
+  }, [editing])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [scenesOpen, setScenesOpen] = useState(false)
+  // Called just before Edit mode or the editor panel opens or closes, so tiles glide instead of jumping.
+  const morphRef = useRef<(() => void) | null>(null)
+  const morph = useCallback(() => morphRef.current?.(), [])
+  const [showHiddenTiles, setShowHiddenTiles] = useState(true)
   // The board list on the left; remembered on this computer.
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
@@ -44,6 +71,44 @@ export function DesktopApp() {
       return !open
     })
   }, [])
+  // The cue list panel on the right; remembered on this computer.
+  const [cuesOpen, setCuesOpen] = useState(() => {
+    try {
+      return localStorage.getItem('cc-cues') === 'open'
+    } catch {
+      return false
+    }
+  })
+  const toggleCues = useCallback(() => {
+    setCuesOpen((open) => {
+      try {
+        localStorage.setItem('cc-cues', open ? 'closed' : 'open')
+      } catch {
+        /* storage unavailable */
+      }
+      return !open
+    })
+  }, [])
+  // Live DMX faders under the board; remembered on this computer.
+  const [lightsOpen, setLightsOpen] = useState(() => {
+    try {
+      return localStorage.getItem('cc-lights') === 'open'
+    } catch {
+      return false
+    }
+  })
+  const toggleLights = useCallback(() => {
+    setLightsOpen((open) => {
+      try {
+        localStorage.setItem('cc-lights', open ? 'closed' : 'open')
+      } catch {
+        /* storage unavailable */
+      }
+      return !open
+    })
+  }, [])
+  // Cue list drag mode: tiles drag into the list instead of playing.
+  const [cueDrag, setCueDrag] = useState(false)
   const recording = useRef(false)
   // MIDI mapping mode: click a tile, press a pad, repeat.
   const [mapping, setMapping] = useState(false)
@@ -58,7 +123,8 @@ export function DesktopApp() {
     const next = ids[ids.indexOf(tileId) + 1]
     if (next) learnRef.current({ kind: 'tile', tileId: next })
   }, [])
-  const midi = useMidi({ api, state, playback, trigger, stopAll, onTileLearned })
+  const cueCommand = useCallback((cmd: 'go' | 'previous') => (cmd === 'go' ? cues.go() : cues.step(-1)), [cues.go, cues.step])
+  const midi = useMidi({ api, state, playback, trigger, stopAll, cueCommand, onTileLearned })
   learnRef.current = midi.learn
   const [imageBusy, setImageBusy] = useState<string | null>(null)
 
@@ -95,6 +161,23 @@ export function DesktopApp() {
   boardRef.current = board
   const selected: Tile | undefined = selectedId ? state?.tiles[selectedId] : undefined
 
+  /** The trim timeline, on the selected tile if there is one. */
+  const openTrim = (): void => {
+    setImagesResult(null)
+    morph()
+    setTrimOn(true)
+  }
+
+  const copyTile = async (tileId: string, boardId: string): Promise<void> => {
+    const title = state?.tiles[tileId]?.title
+    const to = boards.find((b) => b.id === boardId)?.label
+    const r = await api.copyTile(tileId, boardId)
+    if (r.error) return setImagesResult(`Couldn’t copy “${title}”: ${r.error}`)
+    const done = `Copied “${title}” to ${to}.`
+    setImagesResult(done)
+    setTimeout(() => setImagesResult((cur) => (cur === done ? null : cur)), 5000)
+  }
+
   // Zoom: fewer columns = bigger tiles. Stored per board.
   const zoom = useCallback(
     (delta: number) => {
@@ -129,9 +212,19 @@ export function DesktopApp() {
         if (e.code === 'Digit0') return (e.preventDefault(), board && void api.updateBoard(board.id, { columns: 6 }))
         if (e.code === 'Backslash') return (e.preventDefault(), toggleSidebar())
       }
+      // Esc: Stop All (instant cut). ` (the key left of 1): Fade All.
       if (e.code === 'Escape') {
         e.preventDefault()
-        return stopAll(e.shiftKey)
+        return stopAll(true)
+      }
+      if (e.code === 'Backquote' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault()
+        return stopAll(false)
+      }
+      // Space is GO while the cue list is open (tiles keep Space while it's closed).
+      if (cuesOpen && e.code === 'Space' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault()
+        return cues.go()
       }
       const combo = comboFromEvent(e)
       if (!combo || !state) return
@@ -140,13 +233,26 @@ export function DesktopApp() {
       e.preventDefault()
       matches.forEach((t) => trigger(t.id))
     }
+    // Keep Space from also clicking whichever button has focus.
+    const onKeyUp = (e: KeyboardEvent): void => {
+      if (cuesOpen && e.code === 'Space' && !isTypingTarget(e.target)) e.preventDefault()
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [state, trigger, stopAll, zoom, board, api, toggleSidebar])
+    window.addEventListener('keyup', onKeyUp)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKeyUp)
+    }
+  }, [state, trigger, stopAll, zoom, board, api, toggleSidebar, cuesOpen, cues.go])
 
   const onPress = useCallback(
     (tileId: string, e: React.PointerEvent) => {
-      if (editing) return setSelectedId(tileId)
+      if (editing) {
+        if (trimming) setImagesResult(null)
+        return setSelectedId(tileId)
+      }
+      // Drag mode: the press may be the start of a drag into the cue list, so don't play.
+      if (cueDrag) return
       if (mapping) {
         const armed = midi.learning?.kind === 'tile' && midi.learning.tileId === tileId
         return midi.learn(armed ? null : { kind: 'tile', tileId })
@@ -154,12 +260,13 @@ export function DesktopApp() {
       if (!state) return
       const mode = clickModeFor(e, state.settings.clicks)
       if (mode === 'edit') {
+        morph()
         setEditing(true)
         return setSelectedId(tileId)
       }
       trigger(tileId, mode)
     },
-    [editing, trigger, state, mapping, midi]
+    [editing, trigger, state, mapping, midi, selectedId, morph, cueDrag, trimming]
   )
 
   const loadEffects = useCallback(async (deviceId: string) => (await api.wledEffects(deviceId)).effects ?? null, [api])
@@ -194,9 +301,11 @@ export function DesktopApp() {
           </button>
           <button
             onClick={() => {
+              morph()
               setEditing((x) => !x)
               setSelectedId(null)
               setMapping(false)
+              setCueDrag(false)
               midi.learn(null)
             }}
             className={`w-28 rounded-md py-1.5 text-center text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
@@ -221,6 +330,7 @@ export function DesktopApp() {
           </div>
           {board && (
             <div className="hidden shrink-0 items-center gap-1 xl:flex" role="group" aria-label="Tile size">
+              <span className="mr-1 whitespace-nowrap text-xs text-slate-300">Tile size</span>
               <button onClick={() => zoom(-1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Smaller tiles (⌘−)" aria-label="Smaller tiles">−</button>
               <button onClick={() => zoom(1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Bigger tiles (⌘+)" aria-label="Bigger tiles">+</button>
             </div>
@@ -241,19 +351,37 @@ export function DesktopApp() {
           >
             🎹
           </button>
+          <button
+            onClick={toggleCues}
+            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${cuesOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            title="Cue list: line up sounds and lights, then GO (Space)"
+            aria-pressed={cuesOpen}
+          >
+            ▶ Cues
+          </button>
+          <button
+            onClick={toggleLights}
+            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            title="Live faders for your DMX lights"
+            aria-pressed={lightsOpen}
+          >
+            💡 Lights
+          </button>
           <button onClick={() => setScenesOpen(true)} className="whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
             🎬 Scenes
           </button>
           <button
+            ref={fadeBtn}
             onClick={() => stopAll(false)}
-            title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (Esc). Change the time in Settings → General.`}
+            title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (\` key). Change the time in Settings → General.`}
             className={`w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
           >
             FADE ALL
           </button>
           <button
+            ref={stopBtn}
             onClick={() => stopAll(true)}
-            title="Cut everything at once (Shift+Esc)"
+            title="Cut everything at once (Esc)"
             className={`w-32 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
           >
             STOP ALL{playingCount > 0 && ` (${playingCount})`}
@@ -271,10 +399,25 @@ export function DesktopApp() {
               const id = await api.createBoard(name)
               if (id !== null) setActiveId(id)
             }}
+            editing={editing && !trimming}
+            onReorder={(ids) => void api.reorderBoards(ids)}
+            onCopyTile={(tileId, boardId) => void copyTile(tileId, boardId)}
           />
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]" onWheel={onWheel}>
+        <main
+          className="min-w-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]"
+          onWheel={onWheel}
+          // In Edit mode, a click on empty space (not a tile or a control) leaves Edit mode.
+          onPointerDown={(e) => {
+            if (!editing || trimming || e.button !== 0) return
+            const t = e.target as HTMLElement
+            if (t.closest('button, input, select, textarea, label, a')) return
+            morph()
+            setEditing(false)
+            setSelectedId(null)
+          }}
+        >
           {!state.settings.libraryPath ? (
             <Welcome onChoose={() => void api.chooseLibrary()} />
           ) : !board ? (
@@ -320,25 +463,14 @@ export function DesktopApp() {
                   </button>
                 </div>
               )}
-              {editing && (
-                <BoardSettingsBar
-                  board={board}
-                  canDelete={board.tileIds.every((id) => state.tiles[id]?.boardId !== undefined)}
-                  onChange={(p) => void api.updateBoard(board.id, p)}
-                  onAddTile={async () => setSelectedId(await api.createTile(board.id))}
-                  imagesProgress={imagesProgress}
-                  onFindImages={async (replaceFound) => {
-                    const r = await api.autoFillImages(board.id, replaceFound)
-                    setImagesResult(r.error ? r.error : `Added ${r.found} image${r.found === 1 ? '' : 's'}${r.none ? `; no match for ${r.none}` : ''}.`)
-                  }}
-                  imageSearch={state.imageSearch}
-                  imagesResult={imagesResult}
-                  onDelete={() => {
-                    void api.deleteBoard(board.id)
-                    setSelectedId(null)
-                    setActiveId(null)
-                  }}
-                />
+              {cueDrag && !editing && (
+                <div className="mb-4 flex items-center gap-4 rounded-lg border border-sky-700 bg-slate-900 px-4 py-3 text-sm">
+                  <span className="font-semibold text-slate-100">✋ Drag cues</span>
+                  <span className="text-slate-300">Drag tiles into the cue list on the right. Tiles don’t play while this is on.</span>
+                  <button onClick={() => setCueDrag(false)} className="ml-auto rounded-md bg-sky-600 px-4 py-1 font-medium text-white hover:bg-sky-500">
+                    Done
+                  </button>
+                </div>
               )}
               <BoardGrid
                 board={board}
@@ -348,12 +480,18 @@ export function DesktopApp() {
                 columns={board.columns}
                 displayDefaults={state.settings.tileDisplay}
                 highlight={state.settings.playingHighlight}
-            tileStyle={state.settings.tileStyle}
-            spacing={state.settings.tileSpacing}
+                tileStyle={state.settings.tileStyle}
+                photoTile={state.settings.photoTile}
+                spacing={state.settings.tileSpacing}
                 editing={editing}
+                cueDrag={cueDrag && cuesOpen}
                 selectedId={selectedId}
+                followSelected={editing} // the dock below may cover the tile just clicked
                 onPress={onPress}
-                onReorder={(order) => void api.updateBoard(board.id, { order })}
+                // No reordering while trimming, so a click that slips can't move a tile.
+                onReorder={trimming ? undefined : (order) => void api.updateBoard(board.id, { order })}
+                morphRef={morphRef}
+                showHidden={editing && showHiddenTiles}
                 midiMapping={
                   mapping
                     ? {
@@ -371,43 +509,105 @@ export function DesktopApp() {
           )}
         </main>
 
-        {editing && selected && (
-          <TileEditor
-            tile={selected}
-            tiles={state.tiles}
-            integrations={state.settings.integrations}
-            scenes={state.scenes}
-            level={state.settings.normalize}
-            clicks={state.settings.clicks}
-            displayDefaults={state.settings.tileDisplay}
-            onSearchImages={(q) => api.searchImages(q)}
-            imageSearch={state.imageSearch}
-            imageBusy={imageBusy === selected.id}
-            onImageUrl={(url) => applyImage(selected.id, { kind: 'url', url })}
-            onPasteImage={async () => setImagesResult(await api.pasteImage(selected.id))}
-            onDropImage={(dt) => void imageFrom(dt).then((img) => applyImage(selected.id, img))}
-            onUseImage={(r) => api.useImage(selected.id, r)}
-            midi={midi}
-            playback={playback[selected.id]}
-            cuePlayback={cuePlayback[selected.id]}
-            getWaveform={getWaveform}
-            onPreviewFrom={(sec) => previewFrom(selected.id, sec)}
-            onStopPreview={() => stopPreview(selected.id)}
-            loadEffects={loadEffects}
-            onChange={updateSelected}
-            onChooseImage={() => void api.chooseTileImage(selected.id)}
-            onReveal={() => void api.reveal(selected.id)}
-            onPreview={() => trigger(selected.id, 'preview')}
-            onTestAction={(action) => api.testAction(action)}
-            onDelete={() => {
-              void api.deleteTile(selected.id)
-              setSelectedId(null)
-            }}
-            onClose={() => setSelectedId(null)}
-            onRecordingChange={onRecordingChange}
-          />
+        {cuesOpen && (
+          <CueListPanel state={state} api={api} playback={playback} cues={cues} loadEffects={loadEffects} cueDrag={cueDrag} onCueDrag={setCueDrag} onClose={toggleCues} />
         )}
       </div>
+
+      {editing && !trimming && selected && (
+        <TileEditor
+          tile={selected}
+          tiles={state.tiles}
+          integrations={state.settings.integrations}
+          scenes={state.scenes}
+          level={state.settings.normalize}
+          clicks={state.settings.clicks}
+          displayDefaults={state.settings.tileDisplay}
+          onSearchImages={(q) => api.searchImages(q)}
+          imageSearch={state.imageSearch}
+          imageBusy={imageBusy === selected.id}
+          onImageUrl={(url) => applyImage(selected.id, { kind: 'url', url })}
+          onPasteImage={async () => setImagesResult(await api.pasteImage(selected.id))}
+          onDropImage={(dt) => void imageFrom(dt).then((img) => applyImage(selected.id, img))}
+          onUseImage={(r) => api.useImage(selected.id, r)}
+          midi={midi}
+          playback={playback[selected.id]}
+          cuePlayback={cuePlayback[selected.id]}
+          getWaveform={getWaveform}
+          onPreviewFrom={(sec) => previewFrom(selected.id, sec)}
+          onStopPreview={() => stopPreview(selected.id)}
+          loadEffects={loadEffects}
+          onChange={updateSelected}
+          onChooseImage={() => void api.chooseTileImage(selected.id)}
+          onReveal={() => void api.reveal(selected.id)}
+          onPreview={() => trigger(selected.id, 'preview')}
+          onTestAction={(action) => api.testAction(action)}
+          otherBoards={boards.filter((b) => b.id !== board?.id).map((b) => ({ id: b.id, label: b.group ? `${b.group} / ${b.label}` : b.label }))}
+          onCopyTo={(boardId) => void copyTile(selected.id, boardId)}
+          onTrim={openTrim}
+          onDelete={() => {
+            void api.deleteTile(selected.id)
+            setSelectedId(null)
+          }}
+          onClose={() => {
+            morph()
+            setEditing(false)
+            setSelectedId(null)
+          }}
+          onRecordingChange={onRecordingChange}
+        />
+      )}
+
+      {editing && !trimming && board && state.settings.libraryPath && (
+        <BoardSettingsBar
+          board={board}
+          hiddenTileIds={new Set(board.tileIds.filter((id) => state.tiles[id]?.hidden))}
+          showHidden={showHiddenTiles}
+          onShowHidden={setShowHiddenTiles}
+          canDelete={board.tileIds.every((id) => state.tiles[id]?.boardId !== undefined)}
+          onChange={(p) => void api.updateBoard(board.id, p)}
+          onTrim={openTrim}
+          onAddTile={async () => setSelectedId(await api.createTile(board.id))}
+          imagesProgress={imagesProgress}
+          onFindImages={async (replaceFound) => {
+            const r = await api.autoFillImages(board.id, replaceFound)
+            setImagesResult(r.error ? r.error : `Added ${r.found} image${r.found === 1 ? '' : 's'}${r.none ? `; no match for ${r.none}` : ''}.`)
+          }}
+          imageSearch={state.imageSearch}
+          imagesResult={imagesResult}
+          onDelete={() => {
+            void api.deleteBoard(board.id)
+            setSelectedId(null)
+            setActiveId(null)
+          }}
+        />
+      )}
+
+      {trimming && board && (
+        <TrimDock
+          tileIds={board.tileIds.filter((id) => state.tiles[id] && (showHiddenTiles || !state.tiles[id].hidden))}
+          tiles={state.tiles}
+          selectedId={selectedId}
+          cuePlayback={cuePlayback}
+          api={api}
+          getWaveView={getWaveView}
+          onPreviewFrom={previewFrom}
+          onStopPreview={stopPreview}
+          previewPosition={previewPosition}
+          onSelect={(id) => {
+            setImagesResult(null)
+            setSelectedId(id)
+          }}
+          onPasteImage={async (id) => setImagesResult(await api.pasteImage(id))}
+          imageMessage={imagesResult}
+          onClose={() => {
+            morph()
+            setTrimOn(false)
+          }}
+        />
+      )}
+
+      {lightsOpen && !trimming && !(editing && selected) && <LightsDock state={state} api={api} onClose={toggleLights} />}
 
       <NowPlaying tiles={state.tiles} playback={playback} onSeek={seek} onPauseResume={togglePause} onStop={stopTile} />
 
@@ -440,6 +640,9 @@ export function DesktopApp() {
 
 interface BoardBarProps {
   board: Board
+  hiddenTileIds: Set<string>
+  showHidden: boolean
+  onShowHidden: (v: boolean) => void
   imagesProgress: { done: number; total: number; title: string } | null
   imagesResult: string | null
   onFindImages: (replaceFound: boolean) => void
@@ -448,11 +651,14 @@ interface BoardBarProps {
   canDelete: boolean
   onChange: (p: Partial<Board>) => void
   onAddTile: () => void
+  /** Open the trim timeline. */
+  onTrim: () => void
   onDelete: () => void
 }
 
-function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, imagesProgress, imagesResult, onFindImages, imageSearch }: BoardBarProps) {
+function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canDelete, onChange, onAddTile, onTrim, onDelete, imagesProgress, imagesResult, onFindImages, imageSearch }: BoardBarProps) {
   const [replaceFound, setReplaceFound] = useState(false)
+  const hiddenCount = board.tileIds.filter((id) => hiddenTileIds.has(id)).length
   const [name, setName] = useState(board.name ?? '')
   const [tags, setTags] = useState(board.tags.join(', '))
   useEffect(() => {
@@ -462,46 +668,60 @@ function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, ima
   const input = 'rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm'
 
   return (
-    <div className="mb-4 flex flex-wrap items-end gap-4 rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-400">
-      <label className="flex flex-col gap-1">
-        Board name
+    <section className="cc-dock-in flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-800 bg-slate-950 px-4 py-2 text-xs text-slate-400" aria-label="Edit board">
+      <label className="flex items-center gap-1.5">
+        Board
         <input
-          className={input}
+          className={`${input} w-32`}
           value={name}
           placeholder={board.id.split('/').pop() || 'Library'}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => onChange({ name: name.trim() || null })}
         />
       </label>
-      <label className="flex flex-col gap-1">
-        Tags (comma separated)
+      <label className="flex items-center gap-1.5">
+        Tags
         <input
-          className={`${input} w-64`}
+          className={`${input} w-36`}
+          title="Separate tags with commas"
           value={tags}
           placeholder="color war, music"
           onChange={(e) => setTags(e.target.value)}
           onBlur={() => onChange({ tags: [...new Set(tags.split(',').map((t) => t.trim()).filter(Boolean))] })}
         />
       </label>
-      <label className="flex flex-col gap-1">
+      <label className="flex items-center gap-1.5">
         Columns · {board.columns}
-        <input type="range" min={2} max={16} value={board.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })} className="w-32 accent-sky-400" />
+        <input type="range" min={2} max={16} value={board.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })} className="w-24 accent-sky-400" />
       </label>
       <button
         onClick={() => onChange({ hidden: !board.hidden })}
-        className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700"
+        className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700"
         title="Hidden boards stay out of the sidebar and the tablet. Their sounds still work from hotkeys and MIDI."
       >
         {board.hidden ? 'Unhide board' : 'Hide board'}
       </button>
-      <button onClick={onAddTile} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700">
+      {hiddenCount > 0 && (
+        <label className="flex items-center gap-1 text-slate-400" title="Hidden tiles show faded while this is on, so you can unhide them">
+          <input type="checkbox" checked={showHidden} onChange={(e) => onShowHidden(e.target.checked)} className="accent-sky-400" />
+          show {hiddenCount} hidden tile{hiddenCount === 1 ? '' : 's'}
+        </label>
+      )}
+      <button onClick={onAddTile} title="A tile with no sound, for lights, outlets or Spotify" className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700">
         + Add tile
+      </button>
+      <button
+        onClick={onTrim}
+        className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700"
+        title="Open a wide timeline, then click tiles one after another to trim them"
+      >
+        ✂ Trim sounds
       </button>
       <div className="flex items-center gap-2">
         <button
           onClick={() => onFindImages(replaceFound)}
           disabled={!!imagesProgress}
-          className="rounded-md bg-slate-800 px-3 py-1.5 text-sm text-slate-100 hover:bg-slate-700 disabled:opacity-60"
+          className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700 disabled:opacity-60"
           title={imageSearch === 'brave' ? 'Search “meme + tile name” with Brave for each tile' : 'Wikimedia Commons (add a Brave key in Settings → Appearance for meme pictures)'}
         >
           {imagesProgress ? `Finding images ${imagesProgress.done + 1}/${imagesProgress.total}…` : '🖼 Find images'}
@@ -511,16 +731,16 @@ function BoardSettingsBar({ board, canDelete, onChange, onAddTile, onDelete, ima
           redo earlier picks
         </label>
       </div>
-      {imagesResult && !imagesProgress && <span className="text-xs text-slate-400">{imagesResult}</span>}
       {canDelete && (
-        <button onClick={onDelete} className="rounded-md px-3 py-1.5 text-sm text-red-300 hover:bg-red-950">
+        <button onClick={onDelete} className="rounded-md whitespace-nowrap px-2.5 py-1 text-sm text-red-300 hover:bg-red-950">
           Delete board
         </button>
       )}
-      <p className="ml-auto max-w-xs text-slate-500">
-        Click a tile to edit it. Drag to reorder. “Add tile” makes a tile with no sound, for lights, outlets or Spotify.
+      {/* One line that gives way to the latest result, so the bar keeps its height. */}
+      <p className={`min-w-40 flex-1 truncate text-right ${imagesResult ? 'text-slate-300' : 'text-slate-500'}`} title={imagesResult ?? undefined}>
+        {(!imagesProgress && imagesResult) || 'Click a tile to edit it, drag to reorder.'}
       </p>
-    </div>
+    </section>
   )
 }
 

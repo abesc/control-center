@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { type Board, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay, type TileSpacing, TILE_GAP_RATIO } from '@shared/types'
+import { type Board, type PhotoTileSettings, type PlaybackState, type PlayingHighlight, type Tile, type TileDisplay, type TileSpacing, type TileStyle, TILE_GAP_RATIO } from '@shared/types'
 import { TileButton } from './TileButton'
 import { looksLikeImageDrag } from '@/lib/imageDrop'
 
@@ -7,7 +7,7 @@ import { looksLikeImageDrag } from '@/lib/imageDrop'
 const MIN_GAP_PX = 4
 const MAX_GAP_PX = 32
 /** Row height as a share of column width. Minimal tiles are wider than tall, like a clip strip. */
-const ROW_RATIO = { colorful: 0.78, minimal: 0.62 }
+const ROW_RATIO = { colorful: 0.78, minimal: 0.62, photo: 0.62 }
 /** How long tiles take to slide into their new places while dragging. */
 const SLIDE_MS = 180
 
@@ -22,6 +22,11 @@ function arrayMove(list: string[], fromId: string, toId: string): string[] {
   return next
 }
 
+/** Drag data type for a tile dragged into the cue list. */
+export const CUE_TILE_MIME = 'application/x-cc-tile'
+/** Drag type for a tile moved in Edit mode, so the sidebar can take it. */
+export const BOARD_TILE_MIME = 'application/x-cc-board-tile'
+
 interface Props {
   board: Board
   tiles: Record<string, Tile>
@@ -31,24 +36,36 @@ interface Props {
   columns: number | { minTilePx: number }
   displayDefaults: TileDisplay
   highlight: PlayingHighlight
-  tileStyle: 'colorful' | 'minimal'
+  tileStyle: TileStyle
+  photoTile: PhotoTileSettings
   spacing: TileSpacing
   editing?: boolean
   selectedId?: string | null
+  /** Keep the selected tile on screen when something other than a click picks it (the trim timeline's Next). */
+  followSelected?: boolean
   onPress: (tileId: string, e: React.PointerEvent) => void
   onReorder?: (order: string[]) => void
+  /** Edit mode: show hidden tiles (faded) so they can be unhidden. */
+  showHidden?: boolean
+  /**
+   * Filled with a function to call just before the layout changes shape (Edit
+   * mode on or off, editor panel opening): tiles then glide to their new spots.
+   */
+  morphRef?: React.MutableRefObject<(() => void) | null>
   /** MIDI mapping mode: label each tile with its pad, and mark the one waiting. */
   midiMapping?: { labelFor: (tile: Tile) => string; armedId: string | null }
   /** Edit mode: a picture dragged in from a browser or the desktop, dropped on a tile. */
   onDropImage?: (tileId: string, dt: DataTransfer) => void
+  /** Tiles drag into the cue list (and don't play) while this is on. */
+  cueDrag?: boolean
 }
 
-export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, spacing, editing, selectedId, onPress, onReorder, onDropImage, midiMapping }: Props) {
+export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displayDefaults, highlight, tileStyle, photoTile, spacing, editing, selectedId, followSelected, onPress, onReorder, onDropImage, midiMapping, showHidden, morphRef, cueDrag }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [imageOver, setImageOver] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
-  const ids = board.tileIds.filter((id) => tiles[id])
+  const ids = board.tileIds.filter((id) => tiles[id] && (showHidden || !tiles[id].hidden))
   const idsKey = ids.join('|')
 
   // While dragging, tiles are shown in the order they'd have if dropped now.
@@ -119,6 +136,11 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
     lastOrderKey.current = orderKey
   }, [orderKey, cols, gapPx, rowPx])
 
+  useEffect(() => {
+    const i = followSelected && selectedId ? order.indexOf(selectedId) : -1
+    if (i >= 0) gridRef.current?.children[i]?.scrollIntoView({ block: 'nearest' })
+  }, [followSelected, selectedId])
+
   /**
    * Which tile slot the pointer is over, by the grid's final layout (offsets
    * ignore the slide animation's transforms). Hit-testing what's on screen
@@ -141,9 +163,57 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
     return null
   }
 
+  // ---- layout morph: remember where tiles are on screen, then animate from there
+  const morph = useRef<{ rects: Map<string, DOMRect>; at: number } | null>(null)
+  if (morphRef) {
+    morphRef.current = () => {
+      const grid = gridRef.current
+      if (!grid) return
+      const rects = new Map<string, DOMRect>()
+      ;([...grid.children] as HTMLElement[]).forEach((el, i) => rects.set(order[i], el.getBoundingClientRect()))
+      morph.current = { rects, at: performance.now() }
+    }
+  }
+  // Runs again when the width settles (the panel squeezes the grid a frame later),
+  // always animating from the captured spots, so the motion ends exactly in place.
+  useLayoutEffect(() => {
+    const m = morph.current
+    const grid = gridRef.current
+    if (!m || !grid) return
+    if (performance.now() - m.at > 500) {
+      morph.current = null
+      return
+    }
+    ;([...grid.children] as HTMLElement[]).forEach((el, i) => {
+      el.getAnimations().forEach((a) => a.cancel())
+      const first = m.rects.get(order[i])
+      const last = el.getBoundingClientRect()
+      if (!first) {
+        // New on screen (e.g. hidden tiles appearing in Edit mode): fade in.
+        el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+        return
+      }
+      const dx = first.left - last.left
+      const dy = first.top - last.top
+      const sx = first.width / (last.width || 1)
+      const sy = first.height / (last.height || 1)
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) return
+      el.animate(
+        [
+          { transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+          { transformOrigin: 'top left', transform: 'none' }
+        ],
+        { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
+      )
+    })
+  }, [editing, width, cols, rowPx, gapPx, showHidden, orderKey])
+
   const commit = (): void => {
     if (dragId && preview && onReorder && preview.join('|') !== idsKey) {
-      onReorder(preview)
+      // Hidden tiles aren't on screen: keep them where they were and fill the visible slots in the new order.
+      const queue = [...preview]
+      const visible = new Set(preview)
+      onReorder(board.tileIds.map((id) => (visible.has(id) ? queue.shift()! : id)))
       setPending(preview)
     }
     setPreview(null)
@@ -184,21 +254,23 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
               display={tiles[id].display ?? displayDefaults}
               highlight={highlight}
               tileStyle={tileStyle}
+              photoTile={photoTile}
               midiBadge={midiMapping ? midiMapping.labelFor(tiles[id]) : undefined}
               armed={midiMapping?.armedId === id}
               cellPx={cellPx}
               playback={playback[id]}
               cuePlaying={!!cuePlayback?.[id]}
               selected={selectedId === id || imageOver === id}
-              dimmed={dragId === id}
-              editing={editing}
+              dimmed={dragId === id || !!tiles[id].hidden}
+              editing={editing || cueDrag}
               onPress={(e) => onPress(id, e)}
               dragProps={
                 editing && onReorder
                   ? {
                       draggable: true,
                       onDragStart: (e) => {
-                        e.dataTransfer.effectAllowed = 'move'
+                        e.dataTransfer.effectAllowed = 'copyMove'
+                        e.dataTransfer.setData(BOARD_TILE_MIME, id) // dropped on a board in the sidebar, it's copied there
                         setDragId(id)
                         setPreview(ids)
                       },
@@ -226,7 +298,15 @@ export function BoardGrid({ board, tiles, playback, cuePlayback, columns, displa
                         else onDropImage?.(id, e.dataTransfer)
                       }
                     }
-                  : undefined
+                  : cueDrag
+                    ? {
+                        draggable: true,
+                        onDragStart: (e) => {
+                          e.dataTransfer.effectAllowed = 'copy'
+                          e.dataTransfer.setData(CUE_TILE_MIME, id)
+                        }
+                      }
+                    : undefined
               }
             />
           ))}

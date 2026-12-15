@@ -35,8 +35,9 @@ export function NumberInput({
   onCommit,
   min = -Infinity,
   max = Infinity,
+  decimals = 0,
   ...rest
-}: InputProps & { value: number; onCommit: (v: number) => void; min?: number; max?: number }) {
+}: InputProps & { value: number; onCommit: (v: number) => void; min?: number; max?: number; decimals?: number }) {
   const [draft, setDraft] = useState(String(value))
   const focused = useRef(false)
   useEffect(() => {
@@ -57,7 +58,7 @@ export function NumberInput({
       onChange={(e) => {
         setDraft(e.target.value)
         const n = Number(e.target.value)
-        if (e.target.value.trim() !== '' && Number.isFinite(n)) onCommit(Math.min(max, Math.max(min, Math.round(n))))
+        if (e.target.value.trim() !== '' && Number.isFinite(n)) onCommit(Math.min(max, Math.max(min, Math.round(n * 10 ** decimals) / 10 ** decimals)))
       }}
     />
   )
