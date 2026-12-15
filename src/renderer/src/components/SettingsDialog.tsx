@@ -85,7 +85,7 @@ export function SettingsDialog({ state, api, midi, initialTab, update, playing, 
                 role="tab"
                 aria-selected={tab === t}
                 onClick={() => setTab(t)}
-                className={`shrink-0 whitespace-nowrap border-b-2 px-2.5 pb-3 text-sm ${tab === t ? 'border-sky-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+                className={`shrink-0 whitespace-nowrap border-b-2 px-2 pb-3 text-sm ${tab === t ? 'border-sky-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
               >
                 {t}
               </button>
