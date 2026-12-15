@@ -11,6 +11,7 @@ import { Library } from './library'
 import { extractProfile, listSounds, PROFILE_FORMAT, type ProfileManifest, type ProfileParts, readManifest, writeProfile } from './profile'
 import { RemoteServer } from './remote'
 import { type Layout, Store, storeFile } from './store'
+import { Updates } from './updates'
 
 // CC_USER_DATA points the app at a separate settings folder (testing, or a second profile).
 if (process.env.CC_USER_DATA) app.setPath('userData', process.env.CC_USER_DATA)
@@ -30,6 +31,7 @@ const store = new Store(storeFile(app.getPath('userData')))
 const library = new Library(store)
 let playback: PlaybackState = {}
 let win: BrowserWindow | null = null
+const updates = new Updates((s) => win?.webContents.send('update', s))
 
 function reportError(msg: string): void {
   console.error(msg)
@@ -522,6 +524,12 @@ function registerIpc(): void {
     toggleAppMute(bundleId).then(() => null, (err) => errorText(err))
   )
 
+  // ---- app updates ----
+  ipcMain.handle('update:get', () => updates.get())
+  ipcMain.handle('update:check', () => updates.check(true))
+  ipcMain.handle('update:download', () => updates.download())
+  ipcMain.handle('update:install', () => updates.install())
+
   ipcMain.on('playback:report', (_e, state: PlaybackState) => {
     playback = state
     remote.broadcast({ type: 'playback', playback })
@@ -555,6 +563,7 @@ app.whenReady().then(async () => {
   await library.start(store.settings.libraryPath)
   await applyRemoteSettings()
   store.updateSettings({}) // publish remote URLs once the server is up
+  updates.start()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

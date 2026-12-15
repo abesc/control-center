@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Board, Tile } from '@shared/types'
+import type { UpdateStatus } from '../../preload/api'
 import { BoardGrid } from '@/components/BoardGrid'
 import { CueListPanel } from '@/components/CueListPanel'
 import { LightsDock } from '@/components/LightsDock'
@@ -47,7 +48,12 @@ export function DesktopApp() {
   useEffect(() => {
     if (!editing) setTrimOn(false)
   }, [editing])
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState<false | 'General' | 'Updates'>(false)
+  const [update, setUpdate] = useState<UpdateStatus | null>(null)
+  useEffect(() => {
+    void api.updateStatus().then(setUpdate)
+    return api.onUpdate(setUpdate)
+  }, [api])
   const [scenesOpen, setScenesOpen] = useState(false)
   // Called just before Edit mode or the editor panel opens or closes, so tiles glide instead of jumping.
   const morphRef = useRef<(() => void) | null>(null)
@@ -296,9 +302,18 @@ export function DesktopApp() {
         </button>
         <h1 className="shrink-0 whitespace-nowrap text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
         <div className="flex shrink-0 items-center gap-2">
-          <button onClick={() => setSettingsOpen(true)} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
+          <button onClick={() => setSettingsOpen('General')} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
             Settings
           </button>
+          {update && ['available', 'downloading', 'ready'].includes(update.phase) && (
+            <button
+              onClick={() => setSettingsOpen('Updates')}
+              className="whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm text-sky-300 ring-1 ring-inset ring-sky-700 hover:bg-slate-800"
+              title={`Control Center ${update.latest} is out. Click to see it; nothing installs by itself.`}
+            >
+              ⬆ Update
+            </button>
+          )}
           <button
             onClick={() => {
               morph()
@@ -633,7 +648,7 @@ export function DesktopApp() {
       )}
 
       {scenesOpen && <ScenesDialog state={state} api={api} loadEffects={loadEffects} onClose={() => setScenesOpen(false)} />}
-      {settingsOpen && <SettingsDialog state={state} api={api} midi={midi} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsDialog state={state} api={api} midi={midi} initialTab={settingsOpen} update={update} playing={playingCount > 0} onClose={() => setSettingsOpen(false)} />}
     </div>
   )
 }

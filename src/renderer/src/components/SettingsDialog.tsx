@@ -21,11 +21,12 @@ import {
   OUTLET_KIND_LABELS,
   SPOTIFY_REDIRECT_URI
 } from '@shared/types'
-import type { DesktopApi, SpotifyDeviceInfo } from '../../../preload/api'
+import type { DesktopApi, SpotifyDeviceInfo, UpdateStatus } from '../../../preload/api'
 import { field, label } from './ActionEditor'
 import { NumberInput, TextInput } from './Field'
 import { VolumeSlider } from './VolumeSlider'
 import { ProfileTab } from './ProfileTab'
+import { UpdatesTab } from './UpdatesTab'
 import { MODIFIER_LABELS } from '@/lib/clicks'
 import { describeMidi, type MidiLearnTarget } from '@/lib/useMidi'
 import { sendAppVolume } from '@/lib/appVolume'
@@ -36,17 +37,21 @@ interface Props {
   state: AppState
   api: DesktopApi
   midi: MidiApi
+  initialTab: Tab
+  update: UpdateStatus | null
+  /** A sound is playing, so the app shouldn't quit to install. */
+  playing: boolean
   onClose: () => void
 }
 
-const TABS = ['General', 'Appearance', 'Clicks', 'MIDI', 'Remote', 'Lighting', 'Outlets', 'Spotify', 'Profile'] as const
+const TABS = ['General', 'Appearance', 'Clicks', 'MIDI', 'Remote', 'Lighting', 'Outlets', 'Spotify', 'Profile', 'Updates'] as const
 type Tab = (typeof TABS)[number]
 
 const hint = 'mt-1 text-xs text-slate-500'
 const smallBtn = 'rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700'
 
-export function SettingsDialog({ state, api, midi, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>('General')
+export function SettingsDialog({ state, api, midi, initialTab, update, playing, onClose }: Props) {
+  const [tab, setTab] = useState<Tab>(initialTab)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -97,6 +102,7 @@ export function SettingsDialog({ state, api, midi, onClose }: Props) {
           {tab === 'Lighting' && <LightingTab integrations={integrations} set={setIntegrations} api={api} />}
           {tab === 'Outlets' && <OutletsTab integrations={integrations} set={setIntegrations} api={api} />}
           {tab === 'Profile' && <ProfileTab api={api} />}
+          {tab === 'Updates' && update && <UpdatesTab update={update} api={api} playing={playing} />}
           {tab === 'Spotify' && <SpotifyTab state={state} set={setIntegrations} api={api} />}
         </div>
       </div>
