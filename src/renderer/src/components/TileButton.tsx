@@ -1,4 +1,6 @@
+import { useMemo } from 'react'
 import { ACTION_ICONS, type PhotoTileSettings, type PlayingHighlight, type Tile, type TileDisplay, type TilePlayback, type TileStyle, highlightShadow, playLengthSec } from '@shared/types'
+import { WAVE_CHARS } from '@/audio/loudness'
 import { formatHotkey } from '@/lib/hotkeys'
 import { imageUrl } from '@/lib/media'
 
@@ -191,7 +193,8 @@ function clipLength(sec: number): string {
 }
 
 /** Mirrored filled waveform as an SVG path in a 100×100 box. */
-function waveformPath(peaks: number[]): string {
+function waveformPath(wave: string | undefined, oldPeaks: number[] | undefined): string {
+  const peaks = wave ? Array.from(wave, (c) => (WAVE_CHARS.indexOf(c) / 63) * 100) : (oldPeaks ?? [])
   if (peaks.length < 2) return ''
   const step = 100 / (peaks.length - 1)
   const top = peaks.map((p, i) => `${(i * step).toFixed(2)},${(50 - Math.max(1.5, p * 0.48)).toFixed(2)}`)
@@ -209,8 +212,8 @@ function MinimalTile({ tile, tileStyle, photoTile, display, highlight, cellPx, p
   const playing = !!playback && !playback.paused
   const paused = !!playback?.paused
   const audio = tile.actions.find((a) => a.type === 'audio')
-  const peaks = tile.loudness?.mtimeMs === tile.mtimeMs ? tile.loudness?.peaks : undefined
-  const path = peaks ? waveformPath(peaks) : ''
+  const measured = tile.loudness?.mtimeMs === tile.mtimeMs ? tile.loudness : undefined
+  const path = useMemo(() => waveformPath(measured?.wave, measured?.peaks), [measured?.wave, measured?.peaks])
   const length = playLengthSec(tile)
   const fileName = fileNameOf(tile)
   const showFile = display.fileName && !!fileName && !(display.title && sameText(fileName, tile.title))
@@ -279,7 +282,7 @@ function MinimalTile({ tile, tileStyle, photoTile, display, highlight, cellPx, p
 
       <div className="pointer-events-none absolute inset-x-2 top-1.5" style={{ textShadow }}>
         {display.title && (
-          <p className={`line-clamp-2 font-medium leading-tight ${behind ? 'text-white' : 'text-slate-100'}`} style={{ fontSize: titlePx }}>
+          <p className={`line-clamp-2 font-medium leading-tight ${behind ? 'text-white' : 'text-[var(--tile-text,var(--color-slate-100))]'}`} style={{ fontSize: titlePx }}>
             {tile.title}
           </p>
         )}
@@ -311,21 +314,21 @@ function MinimalTile({ tile, tileStyle, photoTile, display, highlight, cellPx, p
       )}
 
       <div className="pointer-events-none absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1" style={{ fontSize: smallPx, textShadow }}>
-        <span className={`flex min-w-0 gap-0.5 ${behind ? 'text-white/90' : 'text-slate-400'}`}>
+        <span className={`flex min-w-0 items-center gap-0.5 ${behind ? 'text-white/90' : 'text-slate-400'}`}>
+          {tile.hotkey && (
+            <span
+              className={`mr-0.5 shrink-0 rounded-full px-2.5 font-medium ${behind ? 'text-white' : 'text-[var(--tile-text,white)]'}`}
+              style={{ backgroundColor: `color-mix(in oklab, var(--accent) ${behind ? '55%' : 'var(--tile-badge, 55%)'}, transparent)` }}
+            >
+              {formatHotkey(tile.hotkey)}
+            </span>
+          )}
           {audio?.loop && <span>⟳</span>}
           {icons.map((icon) => (
             <span key={icon}>{icon}</span>
           ))}
         </span>
-        {tile.hotkey && (
-          <span
-            className="absolute left-1/2 -translate-x-1/2 rounded-full px-2.5 font-medium text-white"
-            style={{ backgroundColor: 'color-mix(in oklab, var(--accent) 55%, transparent)' }}
-          >
-            {formatHotkey(tile.hotkey)}
-          </span>
-        )}
-        {length !== null && <span className={`shrink-0 tabular-nums ${behind ? 'text-white' : 'text-slate-300'}`}>{clipLength(length)}</span>}
+        {length !== null && <span className={`shrink-0 tabular-nums ${behind ? 'text-white' : 'text-[var(--tile-text,var(--color-slate-300))]'}`}>{clipLength(length)}</span>}
       </div>
 
       <div className="pointer-events-none absolute right-1.5 top-1.5 flex gap-1 text-[10px] font-bold">

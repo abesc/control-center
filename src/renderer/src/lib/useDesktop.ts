@@ -145,7 +145,7 @@ export function useDesktop() {
   const theme = state?.settings.theme
   useEffect(() => {
     if (theme) applyTheme(theme)
-  }, [theme?.background, theme?.accent])
+  }, [theme?.background, theme?.accent, theme?.accentText])
 
   const clicks = state?.settings.clicks
   useEffect(() => {

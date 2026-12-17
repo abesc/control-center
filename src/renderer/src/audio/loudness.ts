@@ -1,6 +1,9 @@
 // Integrated loudness (ITU-R BS.1770-4 / EBU R128) and sample peak of decoded audio.
 // Pure functions with no DOM use, so this runs in a Web Worker and can be tested in Node.
 
+/** One character per waveform point, so hundreds of points per tile stay small in the saved file and over the network. */
+export const WAVE_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
 export interface LoudnessResult {
   /** Integrated loudness in LUFS; null for silence. */
   lufs: number | null
@@ -127,12 +130,12 @@ export function measureLoudness(channels: Float32Array[], sampleRate: number): L
 
 /**
  * A compact waveform for drawing on a tile: the loudest sample in each of
- * `count` equal slices, scaled 0-100 against the clip's own loudest moment so
+ * `count` equal slices, scaled 0-63 against the clip's own loudest moment so
  * quiet clips still show their shape.
  */
-export function computePeaks(channels: Float32Array[], count = 48): number[] {
+export function computePeaks(channels: Float32Array[], count = 240): string {
   const length = channels[0]?.length ?? 0
-  if (!length) return []
+  if (!length) return ''
   const raw = new Array<number>(count).fill(0)
   const per = length / count
   for (const x of channels) {
@@ -146,5 +149,5 @@ export function computePeaks(channels: Float32Array[], count = 48): number[] {
     }
   }
   const top = Math.max(...raw) || 1
-  return raw.map((v) => Math.round((v / top) * 100))
+  return raw.map((v) => WAVE_CHARS[Math.round((v / top) * 63)]).join('')
 }

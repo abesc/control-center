@@ -17,12 +17,20 @@ function clock(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-/** A timeline for each longer sound that's playing: click or drag to jump, pause, stop. */
+/**
+ * A timeline for each longer sound that's playing: click or drag to jump, pause, stop.
+ * The bar keeps its place and height whether or not anything plays, and several sounds share the row,
+ * so the board never moves or gets covered under the pointer. Phones are too short for that: there it
+ * shows only while something plays, one sound per row.
+ */
 export function NowPlaying({ tiles, playback, onSeek, onPauseResume, onStop }: Props) {
   const rows = Object.entries(playback).filter(([id, p]) => tiles[id] && p.durationSec >= MIN_TIMELINE_SEC)
-  if (!rows.length) return null
   return (
-    <section aria-label="Now playing" className="flex flex-col gap-2 border-t border-slate-800 bg-slate-950 px-4 py-3">
+    <section
+      aria-label="Now playing"
+      className={`shrink-0 grid-cols-1 gap-x-6 gap-y-3 overflow-y-auto border-t border-slate-800 bg-slate-950 px-4 py-3 sm:grid sm:h-[61px] sm:grid-cols-[repeat(auto-fit,minmax(22rem,1fr))] ${rows.length ? 'grid' : 'hidden'}`}
+    >
+      {!rows.length && <p className="self-center text-xs text-slate-500">Longer sounds show their timeline here while they play.</p>}
       {rows.map(([id, p]) => (
         <Row key={id} tile={tiles[id]} p={p} onSeek={(sec) => onSeek(id, sec)} onPauseResume={() => onPauseResume(id)} onStop={() => onStop(id)} />
       ))}
