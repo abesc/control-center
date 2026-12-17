@@ -469,6 +469,8 @@ export interface Tile {
   tileSize: TileSize
   /** Where a looked-up image came from (title, creator, license, link). */
   imageCredit?: string
+  /** Where a downloaded sound came from (title, maker, license, link). */
+  soundCredit?: string
   /** Chosen by the automatic lookup (so a later lookup may replace it). */
   imageAuto?: boolean
   /** Left off the board (and the tablet). Its hotkey and MIDI pad still work; the file is untouched. */
@@ -612,6 +614,29 @@ export interface AppState {
   activeCueListId: string | null
   /** Which image search the app uses: Brave with a key, otherwise Wikimedia. */
   imageSearch: 'brave' | 'wikimedia'
+  /** True when a Freesound API key is saved. */
+  freesound: boolean
+}
+
+/** A search on Freesound.org. */
+export interface FreesoundSearch {
+  query: string
+  /** cc0: no credit needed; credit: CC0 or CC BY; any: also non-commercial and older licenses. */
+  license: 'cc0' | 'credit' | 'any'
+  /** 0 for any length. */
+  maxSec: number
+  /** From 1. */
+  page: number
+}
+
+export interface FreesoundResult {
+  id: number
+  name: string
+  user: string
+  license: string
+  durationSec: number
+  pageUrl: string
+  previewUrl: string
 }
 
 /** One frame of audio analysis, in the units WLED's sound sync expects. */

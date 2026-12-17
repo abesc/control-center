@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Board, Tile } from '@shared/types'
 import type { UpdateStatus } from '../../preload/api'
 import { BoardGrid } from '@/components/BoardGrid'
+import { HelpDialog } from '@/components/HelpDialog'
+import { Tour } from '@/components/Tour'
+import { FreesoundDialog } from '@/components/FreesoundDialog'
 import { CueListPanel } from '@/components/CueListPanel'
 import { LightsDock } from '@/components/LightsDock'
 import { ScenesDialog } from '@/components/ScenesDialog'
-import { SettingsDialog } from '@/components/SettingsDialog'
+import { SettingsDialog, type SettingsTab } from '@/components/SettingsDialog'
 import { Sidebar } from '@/components/Sidebar'
 import { TileEditor } from '@/components/TileEditor'
 import { TrimDock } from '@/components/TrimDock'
@@ -14,6 +17,7 @@ import { NowPlaying } from '@/components/NowPlaying'
 import { clickModeFor } from '@/lib/clicks'
 import { comboFromEvent, isTypingTarget } from '@/lib/hotkeys'
 import { imageFrom, type IncomingImage } from '@/lib/imageDrop'
+import { TOURS, type TourName } from '@/lib/tour'
 import { useDesktop } from '@/lib/useDesktop'
 import { shortMidi, useMidi } from '@/lib/useMidi'
 
@@ -48,13 +52,14 @@ export function DesktopApp() {
   useEffect(() => {
     if (!editing) setTrimOn(false)
   }, [editing])
-  const [settingsOpen, setSettingsOpen] = useState<false | 'General' | 'Updates'>(false)
+  const [settingsOpen, setSettingsOpen] = useState<false | SettingsTab>(false)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   useEffect(() => {
     void api.updateStatus().then(setUpdate)
     return api.onUpdate(setUpdate)
   }, [api])
   const [scenesOpen, setScenesOpen] = useState(false)
+  const [freesoundOpen, setFreesoundOpen] = useState(false)
   // Called just before Edit mode or the editor panel opens or closes, so tiles glide instead of jumping.
   const morphRef = useRef<(() => void) | null>(null)
   const morph = useCallback(() => morphRef.current?.(), [])
@@ -275,6 +280,61 @@ export function DesktopApp() {
     [editing, trigger, state, mapping, midi, selectedId, morph, cueDrag, trimming]
   )
 
+  // ---- walkthrough ----
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [tour, setTour] = useState<{ name: TourName; index: number } | null>(null)
+  // What was open before the tour, to put back afterwards.
+  const beforeTour = useRef({ cues: false, lights: false, sidebar: true })
+  const tourStep = tour ? TOURS[tour.name][tour.index] : null
+  const startTour = (name: TourName): void => {
+    if (!tour) beforeTour.current = { cues: cuesOpen, lights: lightsOpen, sidebar: sidebarOpen }
+    setHelpOpen(false)
+    setScenesOpen(false)
+    setFreesoundOpen(false)
+    setMapping(false)
+    setCueDrag(false)
+    setTrimOn(false)
+    midi.learn(null)
+    setTour({ name, index: 0 })
+  }
+  const endTour = (): void => {
+    setTour(null)
+    setSettingsOpen(false)
+    setEditing(false)
+    setSelectedId(null)
+    setCuesOpen(beforeTour.current.cues)
+    setLightsOpen(beforeTour.current.lights)
+    setSidebarOpen(beforeTour.current.sidebar)
+  }
+  // Arrange the app for each step. These don't touch the remembered open/closed panels.
+  useEffect(() => {
+    if (!tourStep) return
+    const show = tourStep.show ?? {}
+    setSettingsOpen(show.settings ?? false)
+    setEditing(!!show.editing)
+    setSelectedId(show.editTile ? (boardRef.current?.tileIds[0] ?? null) : null)
+    setCuesOpen(!!show.cues)
+    setLightsOpen(!!show.lights)
+    if (show.sidebar) setSidebarOpen(true)
+  }, [tourStep])
+  // First launch: once there's a sound library, and its tiles are in, show people around.
+  const firstRun = useRef(false)
+  const libraryPath = state?.settings.libraryPath
+  const hasTiles = boards.some((b) => b.tileIds.length > 0)
+  useEffect(() => {
+    if (!state) return
+    if (!libraryPath) firstRun.current = true
+    else if (firstRun.current) {
+      // A moment for the folder scan; an empty folder still gets the tour.
+      const id = setTimeout(() => {
+        firstRun.current = false
+        startTour('app')
+      }, hasTiles ? 600 : 3000)
+      return () => clearTimeout(id)
+    }
+    return
+  }, [!state, libraryPath, hasTiles])
+
   const loadEffects = useCallback(async (deviceId: string) => (await api.wledEffects(deviceId)).effects ?? null, [api])
 
   const onRecordingChange = useCallback((r: boolean) => (recording.current = r), [])
@@ -302,8 +362,17 @@ export function DesktopApp() {
         </button>
         <h1 className="shrink-0 whitespace-nowrap text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
         <div className="flex shrink-0 items-center gap-2">
-          <button onClick={() => setSettingsOpen('General')} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
+          <button data-tour="settings" onClick={() => setSettingsOpen('General')} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
             Settings
+          </button>
+          <button
+            data-tour="help"
+            onClick={() => setHelpOpen(true)}
+            className="h-8 w-8 rounded-md bg-slate-800 text-sm hover:bg-slate-700"
+            title="Help: tours and keyboard shortcuts"
+            aria-label="Help"
+          >
+            ?
           </button>
           {update && ['available', 'downloading', 'ready'].includes(update.phase) && (
             <button
@@ -329,7 +398,7 @@ export function DesktopApp() {
           </button>
         </div>
 
-        <div className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
+        <div data-tour="volumes" className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
           {board && (
             <VolumeSlider
               label={board.label.slice(0, 8)}
@@ -374,33 +443,37 @@ export function DesktopApp() {
           >
             ▶ Cues
           </button>
-          <button
-            onClick={toggleLights}
-            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
-            title="Live faders for your DMX lights"
-            aria-pressed={lightsOpen}
-          >
-            💡 Lights
-          </button>
-          <button onClick={() => setScenesOpen(true)} className="whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
-            🎬 Scenes
-          </button>
-          <button
-            ref={fadeBtn}
-            onClick={() => stopAll(false)}
-            title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (\` key). Change the time in Settings → General.`}
-            className={`w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
-          >
-            FADE ALL
-          </button>
-          <button
-            ref={stopBtn}
-            onClick={() => stopAll(true)}
-            title="Cut everything at once (Esc)"
-            className={`w-32 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
-          >
-            STOP ALL{playingCount > 0 && ` (${playingCount})`}
-          </button>
+          <div data-tour="lights" className="flex items-center gap-2">
+            <button
+              onClick={toggleLights}
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+              title="Live faders for your DMX lights"
+              aria-pressed={lightsOpen}
+            >
+              💡 Lights
+            </button>
+            <button onClick={() => setScenesOpen(true)} className="whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
+              🎬 Scenes
+            </button>
+          </div>
+          <div data-tour="stops" className="flex items-center gap-2">
+            <button
+              ref={fadeBtn}
+              onClick={() => stopAll(false)}
+              title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (\` key). Change the time in Settings → General.`}
+              className={`w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
+            >
+              FADE ALL
+            </button>
+            <button
+              ref={stopBtn}
+              onClick={() => stopAll(true)}
+              title="Cut everything at once (Esc)"
+              className={`w-32 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
+            >
+              STOP ALL{playingCount > 0 && ` (${playingCount})`}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -421,6 +494,7 @@ export function DesktopApp() {
         )}
 
         <main
+          data-tour="board"
           className="min-w-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]"
           onWheel={onWheel}
           // In Edit mode, a click on empty space (not a tile or a control) leaves Edit mode.
@@ -434,7 +508,7 @@ export function DesktopApp() {
           }}
         >
           {!state.settings.libraryPath ? (
-            <Welcome onChoose={() => void api.chooseLibrary()} />
+            <Welcome onChoose={() => void api.chooseLibrary()} onStarter={() => api.installStarter()} />
           ) : !board ? (
             <EmptyLibrary path={state.settings.libraryPath} onOpen={() => void api.reveal()} />
           ) : (
@@ -582,6 +656,7 @@ export function DesktopApp() {
           canDelete={board.tileIds.every((id) => state.tiles[id]?.boardId !== undefined)}
           onChange={(p) => void api.updateBoard(board.id, p)}
           onTrim={openTrim}
+          onFreesound={() => setFreesoundOpen(true)}
           onAddTile={async () => setSelectedId(await api.createTile(board.id))}
           imagesProgress={imagesProgress}
           onFindImages={async (replaceFound) => {
@@ -647,8 +722,28 @@ export function DesktopApp() {
         </div>
       )}
 
+      {freesoundOpen && board && (
+        <FreesoundDialog state={state} api={api} board={board} onAdded={setSelectedId} onClose={() => setFreesoundOpen(false)} />
+      )}
       {scenesOpen && <ScenesDialog state={state} api={api} loadEffects={loadEffects} onClose={() => setScenesOpen(false)} />}
-      {settingsOpen && <SettingsDialog state={state} api={api} midi={midi} initialTab={settingsOpen} update={update} playing={playingCount > 0} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsDialog state={state} api={api} midi={midi} initialTab={settingsOpen} update={update} playing={playingCount > 0} touring={!!tour} onClose={() => (tour ? endTour() : setSettingsOpen(false))} />}
+      {helpOpen && <HelpDialog onTour={startTour} onClose={() => setHelpOpen(false)} />}
+      {tour && tourStep && (
+        <Tour
+          step={tourStep}
+          index={tour.index}
+          count={TOURS[tour.name].length}
+          onBack={tour.index > 0 ? () => setTour({ ...tour, index: tour.index - 1 }) : null}
+          onNext={() => {
+            if (tour.index < TOURS[tour.name].length - 1) setTour({ ...tour, index: tour.index + 1 })
+            else if (tour.name === 'app') setTour({ name: 'settings', index: 0 })
+            else endTour()
+          }}
+          onClose={endTour}
+          nextLabel={tour.index < TOURS[tour.name].length - 1 ? 'Next' : tour.name === 'app' ? 'Tour the settings' : 'Done'}
+          alternative={tour.name === 'app' && tour.index === TOURS.app.length - 1 ? { label: 'Finish', run: endTour } : undefined}
+        />
+      )}
     </div>
   )
 }
@@ -666,12 +761,14 @@ interface BoardBarProps {
   canDelete: boolean
   onChange: (p: Partial<Board>) => void
   onAddTile: () => void
+  /** Search Freesound.org for a sound to add. */
+  onFreesound: () => void
   /** Open the trim timeline. */
   onTrim: () => void
   onDelete: () => void
 }
 
-function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canDelete, onChange, onAddTile, onTrim, onDelete, imagesProgress, imagesResult, onFindImages, imageSearch }: BoardBarProps) {
+function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canDelete, onChange, onAddTile, onFreesound, onTrim, onDelete, imagesProgress, imagesResult, onFindImages, imageSearch }: BoardBarProps) {
   const [replaceFound, setReplaceFound] = useState(false)
   const hiddenCount = board.tileIds.filter((id) => hiddenTileIds.has(id)).length
   const [name, setName] = useState(board.name ?? '')
@@ -683,11 +780,11 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
   const input = 'rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm'
 
   return (
-    <section className="cc-dock-in flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-800 bg-slate-950 px-4 py-2 text-xs text-slate-400" aria-label="Edit board">
+    <section className="cc-dock-in flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-t border-slate-800 bg-slate-950 px-4 py-2 text-xs text-slate-400" aria-label="Edit board">
       <label className="flex items-center gap-1.5">
         Board
         <input
-          className={`${input} w-32`}
+          className={`${input} w-28`}
           value={name}
           placeholder={board.id.split('/').pop() || 'Library'}
           onChange={(e) => setName(e.target.value)}
@@ -697,7 +794,7 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
       <label className="flex items-center gap-1.5">
         Tags
         <input
-          className={`${input} w-36`}
+          className={`${input} w-28`}
           title="Separate tags with commas"
           value={tags}
           placeholder="color war, music"
@@ -707,7 +804,7 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
       </label>
       <label className="flex items-center gap-1.5">
         Columns · {board.columns}
-        <input type="range" min={2} max={16} value={board.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })} className="w-24 accent-sky-400" />
+        <input type="range" min={2} max={16} value={board.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })} className="w-20 accent-sky-400" />
       </label>
       <button
         onClick={() => onChange({ hidden: !board.hidden })}
@@ -724,6 +821,9 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
       )}
       <button onClick={onAddTile} title="A tile with no sound, for lights, outlets or Spotify" className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700">
         + Add tile
+      </button>
+      <button onClick={onFreesound} title="Search Freesound.org for free sounds and add them to this board" className="rounded-md bg-slate-800 whitespace-nowrap px-2.5 py-1 text-sm text-slate-100 hover:bg-slate-700">
+        🔎 Find sounds
       </button>
       <button
         onClick={onTrim}
@@ -752,23 +852,47 @@ function BoardSettingsBar({ board, hiddenTileIds, showHidden, onShowHidden, canD
         </button>
       )}
       {/* One line that gives way to the latest result, so the bar keeps its height. */}
-      <p className={`min-w-40 flex-1 truncate text-right ${imagesResult ? 'text-slate-300' : 'text-slate-500'}`} title={imagesResult ?? undefined}>
+      <p className={`min-w-24 flex-1 truncate text-right ${imagesResult ? 'text-slate-300' : 'text-slate-500'}`} title={imagesResult ?? undefined}>
         {(!imagesProgress && imagesResult) || 'Click a tile to edit it, drag to reorder.'}
       </p>
     </section>
   )
 }
 
-function Welcome({ onChoose }: { onChoose: () => void }) {
+function Welcome({ onChoose, onStarter }: { onChoose: () => void; onStarter: () => Promise<{ error?: string }> }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const start = async (): Promise<void> => {
+    setBusy(true)
+    const r = await onStarter()
+    setBusy(false)
+    setError(r.error ?? null)
+  }
   return (
-    <div className="mx-auto mt-24 max-w-md text-center">
-      <h2 className="text-xl font-semibold text-slate-100">Choose your sound library</h2>
-      <p className="mt-2 text-sm text-slate-400">
-        Pick a folder of sound files. Each subfolder becomes a board, and anything you drop in later shows up on its own.
-      </p>
-      <button onClick={onChoose} className="mt-6 rounded-lg bg-sky-600 px-5 py-2.5 font-medium text-white hover:bg-sky-500">
-        Choose folder…
-      </button>
+    <div className="mx-auto mt-20 max-w-xl text-center">
+      <h2 className="text-xl font-semibold text-slate-100">Welcome to Control Center</h2>
+      <p className="mt-2 text-sm text-slate-400">Where should your sounds come from? You can change this later in Settings.</p>
+      <div className="mt-6 grid grid-cols-2 gap-4 text-left">
+        <div className="flex flex-col rounded-xl border border-slate-700 bg-slate-900 p-5">
+          <h3 className="font-medium text-slate-100">Starter sounds</h3>
+          <p className="mb-4 mt-1 flex-1 text-sm text-slate-400">
+            36 free sounds for games and shows, on five boards. They’re copied to a Control Center Sounds folder in Music, and you can add your own.
+          </p>
+          <button disabled={busy} onClick={() => void start()} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-60">
+            {busy ? 'Adding sounds…' : 'Use the starter sounds'}
+          </button>
+        </div>
+        <div className="flex flex-col rounded-xl border border-slate-700 bg-slate-900 p-5">
+          <h3 className="font-medium text-slate-100">My own folder</h3>
+          <p className="mb-4 mt-1 flex-1 text-sm text-slate-400">
+            Pick a folder of sound files. Each subfolder becomes a board, and anything you drop in later shows up on its own.
+          </p>
+          <button disabled={busy} onClick={onChoose} className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-slate-100 hover:bg-slate-600 disabled:opacity-60">
+            Choose folder…
+          </button>
+        </div>
+      </div>
+      {error && <p className="mt-4 text-sm text-red-300" role="alert">{error}</p>}
     </div>
   )
 }

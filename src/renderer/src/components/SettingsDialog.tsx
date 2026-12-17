@@ -41,17 +41,21 @@ interface Props {
   update: UpdateStatus | null
   /** A sound is playing, so the app shouldn't quit to install. */
   playing: boolean
+  /** The tour is on: sit to the left, so its card fits beside the dialog. */
+  touring: boolean
   onClose: () => void
 }
 
 const TABS = ['General', 'Appearance', 'Clicks', 'MIDI', 'Remote', 'Lighting', 'Outlets', 'Spotify', 'Profile', 'Updates'] as const
-type Tab = (typeof TABS)[number]
+export type SettingsTab = (typeof TABS)[number]
+type Tab = SettingsTab
 
 const hint = 'mt-1 text-xs text-slate-500'
 const smallBtn = 'rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700'
 
-export function SettingsDialog({ state, api, midi, initialTab, update, playing, onClose }: Props) {
+export function SettingsDialog({ state, api, midi, initialTab, update, playing, touring, onClose }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab)
+  useEffect(() => setTab(initialTab), [initialTab]) // the tour moves from tab to tab
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -69,7 +73,7 @@ export function SettingsDialog({ state, api, midi, initialTab, update, playing, 
     void api.updateSettings({ integrations: { ...integrations, ...patch } })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onPointerDown={onClose}>
+    <div className={`fixed inset-0 z-50 flex items-center bg-black/60 p-4 ${touring ? 'justify-start' : 'justify-center'}`} onPointerDown={onClose}>
       <div
         role="dialog"
         aria-label="Settings"

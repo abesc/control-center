@@ -20,6 +20,8 @@ When a new version is out, an **Update** button appears at the top of the app. N
 ## What it does
 
 - **Boards are folders.** Choose a sound folder in Settings. Every subfolder becomes a board, and new files show up automatically. Your audio files are never modified.
+- **Ready to try:** start with 36 free sounds or your own folder, and a short tour shows you around. The ? button repeats it.
+- **Find sounds:** search Freesound.org from Edit mode, listen in your headphones, and add a sound to a board. It needs your own free Freesound API key, for non-commercial use.
 - **Tiles:** a picture (from a file or a free-licensed image found online), an emoji, a name and the file name, each turned on or off. Colors and sizes can be set per tile, and tiles can be dragged into any order. Zoom with − / +, ⌘+ / ⌘−, or a trackpad pinch.
 - **Playback:** decide what clicking a playing sound does (restart, pause, stop, fade, play another copy), per tile or as a default for short and long sounds. Modifier clicks can be set too; the defaults are ⌘-click to stop and right-click to preview in headphones.
 - **Copy to another board:** in Edit mode, drag a tile onto a board in the sidebar, or use Copy to board… in the tile editor. The sound file is copied into that board's folder too.

@@ -3,10 +3,11 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
+import { downloadFreesound, searchFreesound, soundCredit, soundFileName } from './freesound'
 import { Library } from './library'
 import { extractProfile, listSounds, PROFILE_FORMAT, type ProfileManifest, type ProfileParts, readManifest, writeProfile } from './profile'
 import { RemoteServer } from './remote'
@@ -474,6 +475,66 @@ function registerIpc(): void {
       return { path, manifest: await readManifest(path) }
     } catch (err) {
       return { error: errorText(err) }
+    }
+  })
+
+  // ---- Freesound.org ----
+  ipcMain.handle('freesound:setKey', async (_e, key: string) => {
+    const trimmed = key.trim()
+    try {
+      if (trimmed) await searchFreesound({ query: 'bell', license: 'cc0', maxSec: 0, page: 1 }, trimmed) // check it before saving
+    } catch (err) {
+      return errorText(err)
+    }
+    store.setFreesoundKey(trimmed)
+    return null
+  })
+  ipcMain.handle('freesound:search', async (_e, search: FreesoundSearch) => {
+    try {
+      return await searchFreesound(search, store.freesoundKey)
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
+  ipcMain.handle('freesound:preview', async (_e, r: FreesoundResult) => {
+    try {
+      return { bytes: await downloadFreesound(r) }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
+  ipcMain.handle('freesound:add', async (_e, r: FreesoundResult, boardId: string) => {
+    try {
+      const name = soundFileName(r.name)
+      const file = await library.save(await downloadFreesound(r), name, boardId)
+      return { id: store.addDownloadedSound(file, name.replace(/\.mp3$/, ''), soundCredit(r)) }
+    } catch (err) {
+      return { error: errorText(err) }
+    }
+  })
+  ipcMain.handle('freesound:open', (_e, page: string) => {
+    const url = new URL(page)
+    if (url.protocol === 'https:' && /(^|\.)freesound\.org$/.test(url.hostname)) void shell.openExternal(url.href)
+  })
+
+  // First launch: the sounds that come with the app, in a folder of their own.
+  ipcMain.handle('starter:install', async (): Promise<{ error?: string }> => {
+    if (store.settings.libraryPath) return { error: 'A sound library is already chosen.' }
+    try {
+      const source = join(__dirname, '../starter.ccprofile')
+      const manifest = await readManifest(source)
+      // Never mix with a folder that's already there.
+      const base = join(process.env.CC_USER_DATA ?? app.getPath('music'), 'Control Center Sounds')
+      let dir = base
+      for (let n = 2; existsSync(dir); n++) dir = `${base} ${n}`
+      store.backupTo(join(app.getPath('userData'), 'backups', `before-starter-${new Date().toISOString().replace(/[:.]/g, '-')}.json`))
+      const want: ProfileParts = { settings: false, layout: true, images: false, sounds: true }
+      const got = await extractProfile(source, { want, imagesDir, soundsDir: dir }, manifest.counts.soundBytes, () => {})
+      store.importProfile({ layout: got.layoutJson as Partial<Layout>, libraryPath: dir })
+      await library.start(dir)
+      return {}
+    } catch (err) {
+      return { error: `Couldn't add the starter sounds. ${errorText(err)}` }
     }
   })
 

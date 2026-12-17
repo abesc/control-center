@@ -105,6 +105,7 @@ function ColorfulTile({ tile, display, highlight, cellPx, playback, cuePlaying, 
       ].join(' ')}
       style={{ backgroundColor: tile.color, boxShadow: playing ? highlightShadow(highlight) : undefined, zIndex: playing ? 1 : undefined }}
       title={tile.path || tile.title}
+      data-tile-id={tile.id}
       aria-label={tile.title}
       {...dragProps}
     >
@@ -245,6 +246,7 @@ function MinimalTile({ tile, tileStyle, photoTile, display, highlight, cellPx, p
       ].join(' ')}
       style={{ boxShadow: playing ? highlightShadow(highlight) : undefined, zIndex: playing ? 1 : undefined }}
       title={tile.path || tile.title}
+      data-tile-id={tile.id}
       aria-label={tile.title}
       {...dragProps}
     >
