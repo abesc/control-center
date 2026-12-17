@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import type { AppState, Board, FreesoundResult, FreesoundSearch } from '@shared/types'
 import type { DesktopApi } from '../../../preload/api'
 import { field } from './ActionEditor'
@@ -16,6 +16,42 @@ const LICENSE_HINT: Record<FreesoundSearch['license'], string> = {
 function length(sec: number): string {
   if (sec < 60) return `${sec.toFixed(1)} s`
   return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`
+}
+
+/** Freesound's waveform picture with a playhead. A click plays from that point. */
+function Waveform({ result, playing, audio, onPlay }: {
+  result: FreesoundResult
+  playing: boolean
+  audio: RefObject<HTMLAudioElement | null>
+  onPlay: (from: number) => void
+}) {
+  const head = useRef<HTMLDivElement>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!playing) return
+    let frame = 0
+    const follow = (): void => {
+      const el = audio.current
+      if (head.current) head.current.style.left = el?.duration ? `${(el.currentTime / el.duration) * 100}%` : '0'
+      frame = requestAnimationFrame(follow)
+    }
+    follow()
+    return () => cancelAnimationFrame(frame)
+  }, [playing, audio])
+  if (failed) return null
+  return (
+    <div
+      className="relative h-11 w-60 shrink-0 cursor-pointer overflow-hidden rounded bg-black ring-1 ring-slate-800 hover:ring-sky-500"
+      title="Click to play from here"
+      onClick={(e) => {
+        const box = e.currentTarget.getBoundingClientRect()
+        onPlay(Math.min(0.99, Math.max(0, (e.clientX - box.left) / box.width)))
+      }}
+    >
+      <img src={result.waveformUrl} alt={`Waveform of ${result.name}`} loading="lazy" draggable={false} onError={() => setFailed(true)} className="h-full w-full object-fill" />
+      {playing && <div ref={head} className="pointer-events-none absolute inset-y-0 w-0.5 bg-white" />}
+    </div>
+  )
 }
 
 /** Find a sound on Freesound.org, hear it on the cue output, and add it to a board. */
@@ -74,10 +110,14 @@ export function FreesoundDialog({ state, api, board, onAdded, onClose }: {
     setMore(!!r.more)
   }
 
-  const play = async (r: FreesoundResult): Promise<void> => {
-    const same = playing === r.id
+  /** Play from a point in the sound (0..1), or move there if it's already playing. */
+  const play = async (r: FreesoundResult, from = 0): Promise<void> => {
+    const now = audio.current
+    if (playing === r.id && now && Number.isFinite(now.duration)) {
+      now.currentTime = from * now.duration
+      return
+    }
     stop()
-    if (same) return
     const mine = turn.current
     setPlaying(r.id)
     setError(null)
@@ -91,6 +131,7 @@ export function FreesoundDialog({ state, api, board, onAdded, onClose }: {
     audio.current = el
     el.volume = state.settings.cueVolume
     el.onended = stop
+    if (from > 0) el.onloadedmetadata = () => (el.currentTime = from * el.duration)
     try {
       await el.setSinkId(state.settings.cueDeviceId)
       if (mine === turn.current) await el.play()
@@ -206,14 +247,14 @@ export function FreesoundDialog({ state, api, board, onAdded, onClose }: {
               </select>
               <button disabled={busy || !search.query.trim()} className={primary}>{busy ? 'Searching…' : 'Search'}</button>
               <p className="w-full text-xs text-slate-500">
-                {LICENSE_HINT[search.license]} ▶ plays in your headphones (the cue output). Sounds are added to “{board.label}”.
+                {LICENSE_HINT[search.license]} ▶ plays in your headphones (the cue output); click a waveform to start from that spot. Sounds are added to “{board.label}”.
               </p>
             </form>
             <ul className="min-h-0 flex-1 divide-y divide-slate-900 overflow-y-auto px-5">
               {results?.map((r) => (
                 <li key={r.id} className="flex items-center gap-3 py-2 text-sm">
                   <button
-                    onClick={() => void play(r)}
+                    onClick={() => (playing === r.id ? stop() : void play(r))}
                     className={`h-8 w-8 shrink-0 rounded-full ${playing === r.id ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
                     aria-label={playing === r.id ? `Stop ${r.name}` : `Play ${r.name} in headphones`}
                   >
@@ -226,6 +267,9 @@ export function FreesoundDialog({ state, api, board, onAdded, onClose }: {
                       <button onClick={() => void api.openFreesound(r.pageUrl)} className="underline hover:text-slate-300">page</button>
                     </p>
                   </div>
+                  {r.waveformUrl && (
+                    <Waveform result={r} playing={playing === r.id} audio={audio} onPlay={(from) => void play(r, from)} />
+                  )}
                   <button disabled={adding !== null || added.has(r.id)} onClick={() => void add(r)} className={button}>
                     {added.has(r.id) ? '✓ Added' : adding === r.id ? 'Adding…' : '+ Add'}
                   </button>

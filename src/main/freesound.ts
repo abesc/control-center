@@ -19,6 +19,7 @@ interface ApiSound {
   duration: number
   url: string
   previews: Record<string, string>
+  images?: Record<string, string>
 }
 
 const LICENSE_FILTER: Record<FreesoundSearch['license'], string> = {
@@ -42,7 +43,7 @@ export async function searchFreesound(s: FreesoundSearch, key: string): Promise<
     query: s.query,
     page: String(s.page),
     page_size: '30',
-    fields: 'id,name,username,license,duration,url,previews'
+    fields: 'id,name,username,license,duration,url,previews,images'
   })
   if (filter) params.set('filter', filter)
   // The key goes in a header, so it never ends up in a logged address.
@@ -65,7 +66,8 @@ export async function searchFreesound(s: FreesoundSearch, key: string): Promise<
         license: licenseName(r.license),
         durationSec: r.duration,
         pageUrl: r.url,
-        previewUrl: r.previews['preview-hq-mp3']
+        previewUrl: r.previews['preview-hq-mp3'],
+        waveformUrl: r.images?.waveform_l ?? r.images?.waveform_m
       }))
   }
 }

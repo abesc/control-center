@@ -637,6 +637,8 @@ export interface FreesoundResult {
   durationSec: number
   pageUrl: string
   previewUrl: string
+  /** Freesound's picture of the whole sound's waveform. */
+  waveformUrl?: string
 }
 
 /** One frame of audio analysis, in the units WLED's sound sync expects. */
