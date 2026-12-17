@@ -12,12 +12,14 @@ import { SettingsDialog, type SettingsTab } from '@/components/SettingsDialog'
 import { Sidebar } from '@/components/Sidebar'
 import { TileEditor } from '@/components/TileEditor'
 import { TrimDock } from '@/components/TrimDock'
+import { MoreMenu } from '@/components/MoreMenu'
 import { VolumeSlider } from '@/components/VolumeSlider'
 import { NowPlaying } from '@/components/NowPlaying'
 import { clickModeFor } from '@/lib/clicks'
 import { comboFromEvent, isTypingTarget } from '@/lib/hotkeys'
 import { imageFrom, type IncomingImage } from '@/lib/imageDrop'
 import { TOURS, type TourName } from '@/lib/tour'
+import { useHeaderFit } from '@/lib/useHeaderFit'
 import { useDesktop } from '@/lib/useDesktop'
 import { shortMidi, useMidi } from '@/lib/useMidi'
 
@@ -58,6 +60,8 @@ export function DesktopApp() {
     void api.updateStatus().then(setUpdate)
     return api.onUpdate(setUpdate)
   }, [api])
+  const updateShown = !!update && ['available', 'downloading', 'ready'].includes(update.phase)
+  const headerRef = useHeaderFit(updateShown)
   const [scenesOpen, setScenesOpen] = useState(false)
   const [freesoundOpen, setFreesoundOpen] = useState(false)
   // Called just before Edit mode or the editor panel opens or closes, so tiles glide instead of jumping.
@@ -347,10 +351,45 @@ export function DesktopApp() {
 
   const playingCount = Object.keys(playback).length
 
+  const toggleMapping = (): void => {
+    setMapping((m) => !m)
+    setEditing(false)
+    midi.learn(null)
+  }
+
+  // Header controls that move to the ⋯ menu when the window is narrow, so each is drawn in both places.
+  const boardVolume = (className: string, trackClass?: string) =>
+    board && (
+      <VolumeSlider
+        label={board.label}
+        value={board.volume}
+        onChange={(v) => void api.updateBoard(board.id, { volume: v })}
+        className={className}
+        labelClass="w-20"
+        trackClass={trackClass}
+      />
+    )
+  const cueVolume = (className: string, labelClass?: string) => (
+    <VolumeSlider
+      label="🎧 Cue"
+      value={state.settings.cueVolume}
+      onChange={(v) => void api.updateSettings({ cueVolume: v })}
+      className={className}
+      labelClass={labelClass}
+    />
+  )
+  const tileSize = (className: string) => (
+    <div className={`flex items-center gap-1 ${className}`} role="group" aria-label="Tile size">
+      <span className="mr-1 whitespace-nowrap text-xs text-slate-300">Tiles</span>
+      <button onClick={() => zoom(-1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Smaller tiles (⌘−)" aria-label="Smaller tiles">−</button>
+      <button onClick={() => zoom(1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Bigger tiles (⌘+)" aria-label="Bigger tiles">+</button>
+    </div>
+  )
+
   return (
     <div className="flex h-full flex-col">
-      {/* One row that never wraps: fixed left, controls that drop out on narrow windows, fixed right. */}
-      <header className="flex h-12 shrink-0 flex-nowrap items-center gap-4 border-b border-slate-800 bg-slate-950 px-4">
+      {/* One row that never wraps. As the window narrows, useHeaderFit gives things up in order; Master, Fade All and Stop All stay. */}
+      <header ref={headerRef} className="group/bar flex h-12 shrink-0 flex-nowrap items-center gap-4 border-b border-slate-800 bg-slate-950 px-4 data-[fit~=compact]:gap-2">
         <button
           onClick={toggleSidebar}
           className={`-ml-1 h-7 w-7 shrink-0 rounded-md text-base hover:bg-slate-800 ${sidebarOpen ? 'text-slate-300' : 'bg-slate-800 text-slate-100'}`}
@@ -360,27 +399,28 @@ export function DesktopApp() {
         >
           ☰
         </button>
-        <h1 className="shrink-0 whitespace-nowrap text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
+        <h1 className="shrink-0 group-data-[fit~=title]/bar:hidden whitespace-nowrap text-sm font-bold tracking-wide text-slate-100">CONTROL CENTER</h1>
         <div className="flex shrink-0 items-center gap-2">
-          <button data-tour="settings" onClick={() => setSettingsOpen('General')} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
-            Settings
+          <button data-tour="settings" onClick={() => setSettingsOpen('General')} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700 group-data-[fit~=compact]/bar:px-2" title="Settings" aria-label="Settings">
+            <span className="group-data-[fit~=compact]/bar:hidden">Settings</span>
+            <span className="hidden group-data-[fit~=compact]/bar:inline">⚙️</span>
           </button>
           <button
             data-tour="help"
             onClick={() => setHelpOpen(true)}
-            className="h-8 w-8 rounded-md bg-slate-800 text-sm hover:bg-slate-700"
+            className="h-8 w-8 rounded-md bg-slate-800 text-sm hover:bg-slate-700 group-data-[fit~=compact]/bar:hidden"
             title="Help: tours and keyboard shortcuts"
             aria-label="Help"
           >
             ?
           </button>
-          {update && ['available', 'downloading', 'ready'].includes(update.phase) && (
+          {update && updateShown && (
             <button
               onClick={() => setSettingsOpen('Updates')}
               className="whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm text-sky-300 ring-1 ring-inset ring-sky-700 hover:bg-slate-800"
               title={`Control Center ${update.latest} is out. Click to see it; nothing installs by itself.`}
             >
-              ⬆ Update
+              ⬆<span className="group-data-[fit~=compact]/bar:hidden"> Update</span>
             </button>
           )}
           <button
@@ -392,43 +432,57 @@ export function DesktopApp() {
               setCueDrag(false)
               midi.learn(null)
             }}
-            className={`w-28 rounded-md py-1.5 text-center text-sm ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            className={`w-24 rounded-md py-1.5 text-center text-sm group-data-[fit~=compact]/bar:w-16 ${editing ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
           >
-            {editing ? 'Done editing' : 'Edit'}
+            {editing ? <>Done<span className="group-data-[fit~=compact]/bar:hidden"> editing</span></> : 'Edit'}
           </button>
         </div>
 
-        <div data-tour="volumes" className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
-          {board && (
+        <div className="flex flex-1 items-center gap-4 group-data-[fit~=compact]/bar:gap-2">
+          <div data-tour="volumes" className="flex shrink-0 items-center gap-4">
+            {board && boardVolume('group-data-[fit~=board]/bar:hidden', 'w-28 group-data-[fit~=short]/bar:w-16')}
             <VolumeSlider
-              label={board.label.slice(0, 8)}
-              value={board.volume}
-              onChange={(v) => void api.updateBoard(board.id, { volume: v })}
-              className="shrink-0"
+              label="Master"
+              value={state.settings.masterVolume}
+              onChange={(v) => void api.updateSettings({ masterVolume: v })}
+              trackClass="w-28 group-data-[fit~=short]/bar:w-16"
             />
-          )}
-          <VolumeSlider label="Master" value={state.settings.masterVolume} onChange={(v) => void api.updateSettings({ masterVolume: v })} className="shrink-0" />
-          {/* Shown only on wide windows; on narrower ones it's in Settings → General. */}
-          <div className="hidden shrink-0 2xl:block">
-            <VolumeSlider label="🎧 Cue" value={state.settings.cueVolume} onChange={(v) => void api.updateSettings({ cueVolume: v })} />
           </div>
-          {board && (
-            <div className="hidden shrink-0 items-center gap-1 xl:flex" role="group" aria-label="Tile size">
-              <span className="mr-1 whitespace-nowrap text-xs text-slate-300">Tile size</span>
-              <button onClick={() => zoom(-1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Smaller tiles (⌘−)" aria-label="Smaller tiles">−</button>
-              <button onClick={() => zoom(1)} className="h-7 w-7 rounded-md bg-slate-800 text-sm hover:bg-slate-700" title="Bigger tiles (⌘+)" aria-label="Bigger tiles">+</button>
-            </div>
-          )}
+          {cueVolume('shrink-0 group-data-[fit~=cue]/bar:hidden')}
+          {board && tileSize('shrink-0 group-data-[fit~=size]/bar:hidden')}
+          <MoreMenu>
+            {(close) => (
+              <>
+                {board && boardVolume('hidden group-data-[fit~=board]/bar:flex')}
+                {cueVolume('', 'w-20')}
+                {board && tileSize('hidden group-data-[fit~=size]/bar:flex')}
+                <div className="hidden flex-col gap-1 border-t border-slate-700 pt-2 group-data-[fit~=compact]/bar:flex">
+                  {[
+                    { text: '🎹 Map MIDI pads', run: toggleMapping },
+                    { text: '🎬 Scenes', run: () => setScenesOpen(true) },
+                    { text: '❔ Help', run: () => setHelpOpen(true) }
+                  ].map((item) => (
+                    <button
+                      key={item.text}
+                      onClick={() => {
+                        close()
+                        item.run()
+                      }}
+                      className="rounded-md px-2 py-1.5 text-left text-sm hover:bg-slate-800"
+                    >
+                      {item.text}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </MoreMenu>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
           <button
-            onClick={() => {
-              setMapping((m) => !m)
-              setEditing(false)
-              midi.learn(null)
-            }}
-            className={`h-8 w-9 rounded-md text-base ${mapping ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            onClick={toggleMapping}
+            className={`h-8 w-9 group-data-[fit~=compact]/bar:hidden rounded-md text-base ${mapping ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
             title="Map MIDI pads to tiles"
             aria-label="Map MIDI pads to tiles"
             aria-pressed={mapping}
@@ -439,21 +493,28 @@ export function DesktopApp() {
             onClick={toggleCues}
             className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${cuesOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
             title="Cue list: line up sounds and lights, then GO (Space)"
+            aria-label="Cues"
             aria-pressed={cuesOpen}
           >
-            ▶ Cues
+            ▶<span className="group-data-[fit~=labels]/bar:hidden"> Cues</span>
           </button>
           <div data-tour="lights" className="flex items-center gap-2">
             <button
               onClick={toggleLights}
               className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
               title="Live faders for your DMX lights"
+              aria-label="Lights"
               aria-pressed={lightsOpen}
             >
-              💡 Lights
+              💡<span className="group-data-[fit~=labels]/bar:hidden"> Lights</span>
             </button>
-            <button onClick={() => setScenesOpen(true)} className="whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">
-              🎬 Scenes
+            <button
+              onClick={() => setScenesOpen(true)}
+              title="Scenes: save and recall lighting looks"
+              aria-label="Scenes"
+              className="group-data-[fit~=compact]/bar:hidden whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700"
+            >
+              🎬<span className="group-data-[fit~=labels]/bar:hidden"> Scenes</span>
             </button>
           </div>
           <div data-tour="stops" className="flex items-center gap-2">
@@ -461,7 +522,7 @@ export function DesktopApp() {
               ref={fadeBtn}
               onClick={() => stopAll(false)}
               title={`Fade everything out over ${(state.settings.fadeAllMs / 1000).toFixed(1)} s (\` key). Change the time in Settings → General.`}
-              className={`w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
+              className={`w-28 group-data-[fit~=compact]/bar:w-20 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-900/60 hover:bg-amber-800'}`}
             >
               FADE ALL
             </button>
@@ -469,7 +530,7 @@ export function DesktopApp() {
               ref={stopBtn}
               onClick={() => stopAll(true)}
               title="Cut everything at once (Esc)"
-              className={`w-32 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
+              className={`w-32 group-data-[fit~=compact]/bar:w-28 whitespace-nowrap rounded-md py-1.5 text-center text-sm font-bold text-white ${playingCount ? 'bg-red-600 hover:bg-red-500' : 'bg-red-900/70 hover:bg-red-800'}`}
             >
               STOP ALL{playingCount > 0 && ` (${playingCount})`}
             </button>
@@ -699,12 +760,12 @@ export function DesktopApp() {
 
       {lightsOpen && !trimming && !(editing && selected) && <LightsDock state={state} api={api} onClose={toggleLights} />}
 
-      <NowPlaying tiles={state.tiles} playback={playback} onSeek={seek} onPauseResume={togglePause} onStop={stopTile} />
+      {board && <NowPlaying tiles={state.tiles} playback={playback} onSeek={seek} onPauseResume={togglePause} onStop={stopTile} />}
 
       {/* Floats over the board so it never shifts the layout. A single re-measure (after a trim) isn't worth showing. */}
       {leveling && leveling.total > 1 && (
         <div
-          className="pointer-events-none fixed bottom-3 right-4 z-30 rounded-full bg-slate-900/90 px-3 py-1 text-xs text-slate-300 shadow ring-1 ring-slate-700"
+          className="pointer-events-none fixed bottom-[4.5rem] right-4 z-30 rounded-full bg-slate-900/90 px-3 py-1 text-xs text-slate-300 shadow ring-1 ring-slate-700"
           title="Measuring each sound's loudness once, so they all play at the same level"
         >
           Measuring loudness {leveling.done}/{leveling.total}…
@@ -712,7 +773,7 @@ export function DesktopApp() {
       )}
 
       {errors.length > 0 && (
-        <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-col gap-2">
+        <div className="fixed bottom-[4.5rem] left-1/2 z-40 flex -translate-x-1/2 flex-col gap-2">
           {errors.map(({ id, msg }) => (
             <div key={id} className="flex items-center gap-3 rounded-lg bg-red-950 px-4 py-2 text-sm text-red-100 shadow-lg ring-1 ring-red-800">
               <span>{msg}</span>

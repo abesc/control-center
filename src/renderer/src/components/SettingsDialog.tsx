@@ -313,6 +313,13 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
             ))}
           </div>
         )}
+        {state.settings.tileStyle !== 'colorful' && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={theme.accentText} onChange={(e) => setTheme({ accentText: e.target.checked })} className="accent-sky-400" />
+            Accent-colored text
+            <span className="text-xs text-slate-500">Names, lengths and shortcuts. Text over a picture stays white.</span>
+          </label>
+        )}
         <p className={hint}>Only the look changes. Tile colors, pictures and names are kept, so you can switch back any time.</p>
         <div className="flex items-center gap-3">
           <span className="text-sm text-slate-300">Spacing</span>

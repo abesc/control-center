@@ -16,6 +16,14 @@ export function applyTheme(theme: ThemeSettings): void {
   root.setProperty('--bg', theme.background)
   root.setProperty('--fg', light ? '#0f172a' : '#f1f5f9')
   root.setProperty('--accent', theme.accent)
+  // Unset, tiles fall back to their normal grays and white (see MinimalTile).
+  if (theme.accentText) {
+    root.setProperty('--tile-text', theme.accent)
+    root.setProperty('--tile-badge', '25%')
+  } else {
+    root.removeProperty('--tile-text')
+    root.removeProperty('--tile-badge')
+  }
   root.setProperty('color-scheme', light ? 'light' : 'dark')
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.background)
 }

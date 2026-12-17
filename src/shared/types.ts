@@ -496,7 +496,9 @@ export interface TileLoudness {
   trim?: [number, number | null]
   /** Length of the whole file. */
   durationSec?: number
-  /** Waveform of the trimmed part: loudest point per slice, 0-100, for the Minimal tile style. */
+  /** Waveform of the trimmed part, for tiles: loudest point per slice, one WAVE_CHARS character each (0-63). */
+  wave?: string
+  /** The same from older versions: 48 points, 0-100. Drawn until the sound is measured again. */
   peaks?: number[]
   /** Set when the file couldn't be measured (too large, can't decode). */
   error?: string
@@ -802,14 +804,17 @@ export interface ThemeSettings {
   background: string
   /** #rrggbb accent for buttons, sliders and highlights. */
   accent: string
+  /** Names, lengths and shortcuts on Minimal and Photo tiles use the accent color. Text over a picture stays white. */
+  accentText: boolean
 }
 
-export const THEME_PRESETS: { name: string; theme: ThemeSettings }[] = [
+export const THEME_PRESETS: { name: string; theme: Pick<ThemeSettings, 'background' | 'accent'> }[] = [
   { name: 'Midnight', theme: { background: '#0b0f17', accent: '#38bdf8' } },
   { name: 'Charcoal', theme: { background: '#161616', accent: '#f59e0b' } },
   { name: 'Navy', theme: { background: '#0a1631', accent: '#60a5fa' } },
   { name: 'Forest', theme: { background: '#0c1a12', accent: '#34d399' } },
   { name: 'Grape', theme: { background: '#150d24', accent: '#c084fc' } },
+  { name: 'Graphite', theme: { background: '#1c1c1c', accent: '#b070ff' } },
   { name: 'Light', theme: { background: '#f4f6fa', accent: '#2563eb' } }
 ]
 
@@ -822,7 +827,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fadeAllMs: 2000,
   mono: { main: false, cue: false },
   normalize: { enabled: true, targetLufs: -16 },
-  theme: { background: '#0b0f17', accent: '#38bdf8' },
+  theme: { background: '#0b0f17', accent: '#38bdf8', accentText: false },
   tileDisplay: DEFAULT_TILE_DISPLAY,
   tileStyle: 'colorful',
   photoTile: { image: 75, wave: 50 },
