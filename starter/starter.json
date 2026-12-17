@@ -1,0 +1,228 @@
+{
+  "boards": [
+    {
+      "name": "Game Show",
+      "tiles": [
+        {
+          "title": "Drum Roll",
+          "emoji": "🥁",
+          "hotkey": "Digit1"
+        },
+        {
+          "title": "Fanfare",
+          "emoji": "🎺",
+          "hotkey": "Digit2"
+        },
+        {
+          "title": "Correct",
+          "emoji": "✅",
+          "hotkey": "Digit3"
+        },
+        {
+          "title": "Wrong",
+          "emoji": "❌",
+          "hotkey": "Digit4"
+        },
+        {
+          "title": "Buzzer",
+          "emoji": "🚨",
+          "hotkey": "Digit5"
+        },
+        {
+          "title": "Winner",
+          "emoji": "🏆"
+        },
+        {
+          "title": "Countdown",
+          "emoji": "⏱️"
+        },
+        {
+          "title": "Suspense",
+          "emoji": "😬"
+        },
+        {
+          "title": "Whistle",
+          "emoji": "😗"
+        },
+        {
+          "title": "Air Horn",
+          "emoji": "📣"
+        }
+      ]
+    },
+    {
+      "name": "Crowd",
+      "tiles": [
+        {
+          "title": "Applause",
+          "emoji": "👏",
+          "credit": "“Applause ii” by thore, Public domain, https://commons.wikimedia.org/wiki/File:Applause_ii.ogg",
+          "hotkey": "Digit6"
+        },
+        {
+          "title": "Cheering",
+          "emoji": "🎉",
+          "credit": "“Clapping hurray (cropped)” by Starlite, Public domain, https://commons.wikimedia.org/wiki/File:Clapping_hurray_(cropped).oga"
+        },
+        {
+          "title": "Big Laugh",
+          "emoji": "😂",
+          "credit": "“Bursting out laughing” by ezwa, Public domain, https://commons.wikimedia.org/wiki/File:Bursting_out_laughing.ogg"
+        },
+        {
+          "title": "Giggle",
+          "emoji": "🤭",
+          "credit": "“Laughter” by ezwa, Public domain, https://commons.wikimedia.org/wiki/File:Laughter.ogg"
+        },
+        {
+          "title": "Ooh Aah",
+          "emoji": "😮",
+          "credit": "“Ohhh ahhh” by starlite, Public domain, https://commons.wikimedia.org/wiki/File:Ohhh_ahhh.ogg"
+        }
+      ]
+    },
+    {
+      "name": "Comedy",
+      "tiles": [
+        {
+          "title": "Ba Dum Tss",
+          "emoji": "🥁"
+        },
+        {
+          "title": "Sad Trombone",
+          "emoji": "😢"
+        },
+        {
+          "title": "Slide Whistle",
+          "emoji": "🎢"
+        },
+        {
+          "title": "Whoosh",
+          "emoji": "🌬️"
+        },
+        {
+          "title": "Evil Laugh",
+          "emoji": "😈",
+          "credit": "“Beast laughter” by stilgar, Public domain, https://commons.wikimedia.org/wiki/File:Beast_laughter.ogg"
+        },
+        {
+          "title": "Pop",
+          "emoji": "🫧",
+          "credit": "“Mouth pop” by cori, Public domain, https://commons.wikimedia.org/wiki/File:Mouth_pop.ogg"
+        },
+        {
+          "title": "Spring",
+          "emoji": "🌀",
+          "credit": "“Comic spring up or magic trick” by stephan, Public domain, https://commons.wikimedia.org/wiki/File:Comic_spring_up_or_magic_trick.ogg"
+        },
+        {
+          "title": "Vanish",
+          "emoji": "💨",
+          "credit": "“Comic vanishing magic trick” by stephan, Public domain, https://commons.wikimedia.org/wiki/File:Comic_vanishing_magic_trick.ogg"
+        },
+        {
+          "title": "Magic",
+          "emoji": "✨",
+          "credit": "“Magical appearance” by gregoryweir, Public domain, https://commons.wikimedia.org/wiki/File:Magical_appearance.ogg"
+        },
+        {
+          "title": "Coins",
+          "emoji": "🪙",
+          "credit": "“Coins dropped in metallic moneybox” by ezwa, Public domain, https://commons.wikimedia.org/wiki/File:Coins_dropped_in_metallic_moneybox.ogg"
+        }
+      ]
+    },
+    {
+      "name": "Camp",
+      "tiles": [
+        {
+          "title": "Rooster",
+          "emoji": "🐓",
+          "credit": "“Medium rooster crowing” by alys, Public domain, https://commons.wikimedia.org/wiki/File:Medium_rooster_crowing.ogg"
+        },
+        {
+          "title": "Sheep",
+          "emoji": "🐑",
+          "credit": "“Sheep bleating” by earthcalling, Public domain, https://commons.wikimedia.org/wiki/File:Sheep_bleating.ogg"
+        },
+        {
+          "title": "Loon",
+          "emoji": "🦆",
+          "credit": "“Loon call” by stephan, Public domain, https://commons.wikimedia.org/wiki/File:Loon_call.ogg"
+        },
+        {
+          "title": "School Bell",
+          "emoji": "🔔",
+          "credit": "“Old school bell 5” by ezwa, Public domain, https://commons.wikimedia.org/wiki/File:Old_school_bell_5.ogg"
+        },
+        {
+          "title": "Gong",
+          "emoji": "🥁",
+          "credit": "“Gong55” by stephan, CC0, https://commons.wikimedia.org/wiki/File:Gong55.ogg"
+        },
+        {
+          "title": "Explosion",
+          "emoji": "💥",
+          "credit": "“Explosion 10” by tcpp, Public domain, https://commons.wikimedia.org/wiki/File:Explosion_10.ogg"
+        },
+        {
+          "title": "Monster Growl",
+          "emoji": "👹",
+          "credit": "“Monster growls 2” by stilgar, Public domain, https://commons.wikimedia.org/wiki/File:Monster_growls_2.ogg"
+        },
+        {
+          "title": "Knock Knock",
+          "emoji": "🚪",
+          "credit": "“Knocking on wood or door” by stephan, Public domain, https://commons.wikimedia.org/wiki/File:Knocking_on_wood_or_door.ogg"
+        }
+      ]
+    },
+    {
+      "name": "Music",
+      "tiles": [
+        {
+          "title": "Upbeat Loop",
+          "emoji": "🕺",
+          "loop": true
+        },
+        {
+          "title": "Thinking Music",
+          "emoji": "🤔",
+          "loop": true
+        },
+        {
+          "title": "Calm Background",
+          "emoji": "🌙",
+          "loop": true
+        }
+      ]
+    }
+  ],
+  "cueList": {
+    "name": "Sample show",
+    "cues": [
+      {
+        "tile": "Music/Calm Background",
+        "label": "Doors open",
+        "notes": "Plays while people find their seats"
+      },
+      {
+        "tile": "Game Show/Drum Roll",
+        "label": "Big moment",
+        "notes": "Fades the music, then the next cue runs by itself",
+        "stopOthers": "fade",
+        "continue": "afterEnd"
+      },
+      {
+        "tile": "Game Show/Fanfare",
+        "label": "Reveal",
+        "continue": "afterStart",
+        "waitSec": 2
+      },
+      {
+        "tile": "Crowd/Applause",
+        "label": "Applause"
+      }
+    ]
+  }
+}

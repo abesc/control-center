@@ -41,6 +41,8 @@ interface Secrets {
   spotify?: SpotifySecrets
   /** Brave Search API key for tile images. */
   braveKey?: string
+  /** Freesound.org API key for finding sounds. */
+  freesoundKey?: string
 }
 
 function mergeIntegrations(base: IntegrationSettings, patch?: Partial<IntegrationSettings>): IntegrationSettings {
@@ -302,6 +304,24 @@ export class Store {
     this.changed()
   }
 
+  get freesoundKey(): string {
+    return this.data.secrets.freesoundKey ?? ''
+  }
+
+  setFreesoundKey(key: string): void {
+    this.data.secrets.freesoundKey = key || undefined
+    this.changed()
+  }
+
+  /** Add a tile for a sound the app just saved, before the watcher reports the file. */
+  addDownloadedSound(file: { path: string; size: number; mtimeMs: number }, title: string, credit: string): string {
+    const tiles = Object.values(this.data.tiles).filter((t) => t.boardId === undefined)
+    const id = tiles.find((t) => t.path === file.path)?.id ?? randomUUID()
+    this.data.tiles[id] = { ...defaultTile(id, { ...file, fingerprint: '' }, tiles.length), title, soundCredit: credit }
+    this.changed()
+    return id
+  }
+
   get spotifySecrets(): SpotifySecrets | undefined {
     return this.data.secrets.spotify
   }
@@ -485,7 +505,8 @@ export class Store {
       scenes: this.data.scenes,
       cueLists: this.data.cueLists,
       activeCueListId: this.data.cueLists.some((l) => l.id === this.data.activeCueListId) ? this.data.activeCueListId : (this.data.cueLists[0]?.id ?? null),
-      imageSearch: this.data.secrets.braveKey ? 'brave' : 'wikimedia'
+      imageSearch: this.data.secrets.braveKey ? 'brave' : 'wikimedia',
+      freesound: !!this.data.secrets.freesoundKey
     }
   }
 }

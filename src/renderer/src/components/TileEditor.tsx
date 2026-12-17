@@ -149,6 +149,9 @@ export function TileEditor({
           <h2 className="shrink-0 text-sm font-semibold text-slate-100">Edit tile</h2>
           <p className="min-w-0 truncate text-xs text-slate-500" title={tile.path}>{custom ? 'Custom tile (no sound file)' : tile.path}</p>
         </div>
+        {tile.soundCredit && (
+          <p className="min-w-0 max-w-72 select-text truncate text-xs text-slate-500" title={`Sound: ${tile.soundCredit}`}>Sound: {tile.soundCredit}</p>
+        )}
         {audio && !custom && (
           <button onClick={onTrim} className="shrink-0 rounded-md bg-slate-800 px-4 py-1.5 text-sm hover:bg-slate-700" title="Trim this sound on the wide, zoomable timeline">
             ✂ Trim

@@ -61,7 +61,9 @@ jobs:
       - run: npm run build
       - name: Package for macOS
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac --publish never
+        run: |
+          npx electron-builder --mac --publish never
+          cp out/starter.ccprofile dist/Control-Center-Starter-Sounds.ccprofile
       - name: Package for Windows
         if: runner.os == 'Windows'
         run: npx electron-builder --win --publish never
@@ -71,6 +73,7 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.exe
+            dist/*.ccprofile
           if-no-files-found: error
 
   release:
@@ -88,7 +91,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "v$VERSION" dist/*.dmg dist/*.exe \
+          gh release create "v$VERSION" dist/*.dmg dist/*.exe dist/*.ccprofile \
             --target "$GITHUB_SHA" \
             --title "Control Center $VERSION" \
             --notes-file .github/release-notes.md \

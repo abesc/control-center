@@ -4,6 +4,8 @@ import type {
   BoardSettings,
   CueList,
   DeviceAction,
+  FreesoundResult,
+  FreesoundSearch,
   ImageResult,
   PlaybackState,
   RemoteCommand,
@@ -98,6 +100,16 @@ export interface DesktopApi {
   profileInfo(): Promise<{ soundCount: number; soundBytes: number; imageCount: number; libraryPath: string | null }>
   exportProfile(parts: ProfileParts): Promise<{ canceled?: boolean; error?: string; path?: string; manifest?: ProfileManifestInfo }>
   openProfile(): Promise<{ canceled?: boolean; error?: string; path?: string; manifest?: ProfileManifestInfo }>
+  /** Save (or clear, with '') the Freesound key. Resolves to an error message, or null. */
+  setFreesoundKey(key: string): Promise<string | null>
+  searchFreesound(search: FreesoundSearch): Promise<{ results?: FreesoundResult[]; more?: boolean; error?: string }>
+  previewFreesound(result: FreesoundResult): Promise<{ bytes?: Uint8Array<ArrayBuffer>; error?: string }>
+  /** Save the sound into the board's folder and add its tile. */
+  addFreesound(result: FreesoundResult, boardId: string): Promise<{ id?: string; error?: string }>
+  /** Open a freesound.org page in the browser. */
+  openFreesound(page: string): Promise<void>
+  /** First launch: copy the sounds that come with the app into Music and use them as the library. */
+  installStarter(): Promise<{ error?: string }>
   importProfile(
     path: string,
     parts: ProfileParts

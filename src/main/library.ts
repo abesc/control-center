@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, existsSync, renameSync } from 'node:fs'
-import { copyFile, mkdir, open, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, open, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import { AUDIO_EXTENSIONS } from '@shared/types'
@@ -38,15 +38,25 @@ export class Library {
    */
   async copyTo(relPath: string, boardId: string): Promise<{ path: string; size: number; mtimeMs: number }> {
     const from = this.resolve(relPath)
-    const dir = boardId ? this.resolve(boardId) : this.root
-    if (!from || !dir) throw new Error('The sound library folder isn’t set')
+    if (!from) throw new Error('The sound library folder isn’t set')
     if (!existsSync(from)) throw new Error('The sound file is missing')
+    return this.place(boardId, basename(from), (tmp) => copyFile(from, tmp, constants.COPYFILE_FICLONE))
+  }
+
+  /** Save a downloaded sound into a board's folder, with the same care as copyTo. */
+  async save(bytes: Buffer, fileName: string, boardId: string): Promise<{ path: string; size: number; mtimeMs: number }> {
+    return this.place(boardId, basename(fileName), (tmp) => writeFile(tmp, bytes))
+  }
+
+  private async place(boardId: string, fileName: string, write: (tmp: string) => Promise<void>): Promise<{ path: string; size: number; mtimeMs: number }> {
+    const dir = boardId ? this.resolve(boardId) : this.root
+    if (!dir) throw new Error('The sound library folder isn’t set')
     await mkdir(dir, { recursive: true })
-    const ext = extname(from)
-    const base = basename(from, ext)
+    const ext = extname(fileName)
+    const base = basename(fileName, ext)
     const tmp = join(dir, `.copying-${randomUUID()}${ext}`)
     try {
-      await copyFile(from, tmp, constants.COPYFILE_FICLONE)
+      await write(tmp)
       const s = await stat(tmp)
       let name = base + ext
       for (let n = 2; existsSync(join(dir, name)); n++) name = `${base} ${n}${ext}`
