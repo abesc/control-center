@@ -386,6 +386,61 @@ export interface WledDevice {
   id: string
   name: string
   host: string
+  /** Set when Control Center draws this device's pixels itself and streams them (DDP). */
+  pixels?: PixelLayout
+}
+
+/**
+ * The shape of a WLED device's LEDs, as Control Center draws them. Pixels are sent in logical
+ * order (a strip from its first LED; a matrix left to right, top to bottom) and WLED's own 2D
+ * panel settings handle the wiring, as long as Config → Sync Interfaces → "Respect LED Maps" is on.
+ */
+export interface PixelLayout {
+  kind: 'strip' | 'matrix'
+  /** Strip: number of LEDs. Matrix: columns. */
+  width: number
+  /** Matrix: rows. Ignored for strips. */
+  height: number
+  /** Strips only, for the preview: drawn standing up (first LED at the bottom) or lying across. */
+  upright: boolean
+  /** Upper limit on brightness, 10-100 %, applied to everything sent. */
+  maxBrightness: number
+  /** DDP port; WLED listens on 4048. */
+  port: number
+}
+
+export const DEFAULT_PIXEL_LAYOUT: PixelLayout = { kind: 'strip', width: 120, height: 1, upright: true, maxBrightness: 60, port: 4048 }
+
+export function pixelCount(l: PixelLayout): number {
+  return l.kind === 'strip' ? l.width : l.width * l.height
+}
+
+/** Columns × rows as drawn: an upright strip is one column. */
+export function pixelGrid(l: PixelLayout): { cols: number; rows: number } {
+  if (l.kind === 'matrix') return { cols: l.width, rows: l.height }
+  return l.upright ? { cols: 1, rows: l.width } : { cols: l.width, rows: 1 }
+}
+
+/** What main knows about one pixel device. */
+export interface PixelStatus {
+  /** null until the first check. */
+  reachable: boolean | null
+  /** Frames went out in the last 2 s (or would have, in Simulate). */
+  streaming: boolean
+  /** WLED reports it's showing streamed data. */
+  live: boolean
+  /** From WLED's /json/info, to compare with the layout here. */
+  ledCount?: number
+  matrix?: { w: number; h: number }
+  version?: string
+}
+
+export type PixelTestPattern = 'first' | 'dot' | 'orientation' | 'colors'
+
+export interface PixelTest {
+  pattern: PixelTestPattern
+  /** One device, or null for every pixel device. */
+  deviceId: string | null
 }
 
 export type OutletKind = 'shelly-gen1' | 'shelly-gen2' | 'tasmota' | 'kasa' | 'sonoff-diy'
@@ -432,6 +487,11 @@ export interface IntegrationSettings {
   music: MusicLightsSettings
   /** For light-sensitive people: no sudden light changes anywhere. */
   flashSafe: FlashSafeSettings
+  /** Pixels that Control Center draws and streams to WLED devices (see WledDevice.pixels). */
+  pixels: {
+    /** Draw frames and show them in the preview without sending anything. */
+    simulate: boolean
+  }
   spotify: {
     /** From the user's own app at developer.spotify.com. */
     clientId: string
@@ -856,6 +916,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       sounds: 'all'
     },
     flashSafe: { enabled: false, rampMs: 1000 },
+    pixels: { simulate: false },
     spotify: { clientId: '', deviceId: '' }
   }
 }

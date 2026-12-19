@@ -1,7 +1,8 @@
-import { type AppSettings, type DeviceAction, type Scene, type SoundFrame, type TileAction, fixtureEnd } from '@shared/types'
+import { type AppSettings, type DeviceAction, type PixelStatus, type Scene, type SoundFrame, type TileAction, fixtureEnd } from '@shared/types'
 import type { Store } from '../store'
 import { DmxOutput } from './dmx'
 import { MusicLights } from './music'
+import { PixelOutput } from './pixels'
 import { runOutlet } from './outlets'
 import { SoundSync } from './soundsync'
 import { SpotifyClient } from './spotify'
@@ -16,15 +17,18 @@ export class Integrations {
   readonly spotify: SpotifyClient
   readonly soundSync: SoundSync
   readonly music: MusicLights
+  readonly pixels: PixelOutput
 
   constructor(
     private readonly store: Store,
-    private readonly onError: (msg: string) => void
+    private readonly onError: (msg: string) => void,
+    onPixelStatus: (status: Record<string, PixelStatus>) => void
   ) {
     this.dmx = new DmxOutput(onError)
     this.spotify = new SpotifyClient(store)
     this.soundSync = new SoundSync(onError)
     this.music = new MusicLights(this.dmx)
+    this.pixels = new PixelOutput(onPixelStatus, onError)
   }
 
   applySettings(settings: AppSettings): void {
@@ -32,6 +36,7 @@ export class Integrations {
     this.dmx.setFlashSafe(settings.integrations.flashSafe)
     this.soundSync.configure(settings.integrations.soundSync, settings.integrations.flashSafe)
     this.music.configure(settings.integrations)
+    this.pixels.configure(settings.integrations.wled, settings.integrations.pixels.simulate)
   }
 
   /** One frame of analysis from the desktop window: to WLED and to DMX music mode. */
@@ -147,6 +152,7 @@ export class Integrations {
 
   close(): void {
     this.music.close()
+    this.pixels.close()
     this.dmx.close()
     this.soundSync.close()
   }

@@ -18,6 +18,9 @@ import {
   type OutletDevice,
   type OutletKind,
   type WledDevice,
+  type PixelLayout,
+  type PixelStatus,
+  DEFAULT_PIXEL_LAYOUT,
   OUTLET_KIND_LABELS,
   SPOTIFY_REDIRECT_URI
 } from '@shared/types'
@@ -30,6 +33,8 @@ import { UpdatesTab } from './UpdatesTab'
 import { MODIFIER_LABELS } from '@/lib/clicks'
 import { describeMidi, type MidiLearnTarget } from '@/lib/useMidi'
 import { sendAppVolume } from '@/lib/appVolume'
+import { usePixelStatus } from '@/lib/pixels/usePixels'
+import { pixelStatusText } from './PixelsPanel'
 
 type MidiApi = { devices: string[]; error: string | null; learning: MidiLearnTarget | null; learn: (t: MidiLearnTarget | null) => void }
 
@@ -831,6 +836,7 @@ function LightingTab({ integrations, set, api }: TabProps) {
   const setDmx = (patch: Partial<IntegrationSettings['dmx']>): void => set({ dmx: { ...dmx, ...patch } })
   const setWled = (list: WledDevice[]): void => set({ wled: list })
   const update = (id: string, patch: Partial<WledDevice>): void => setWled(wled.map((d) => (d.id === id ? { ...d, ...patch } : d)))
+  const pixelStatus = usePixelStatus(api)
 
   return (
     <>
@@ -901,21 +907,28 @@ function LightingTab({ integrations, set, api }: TabProps) {
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
         <h3 className="text-sm font-semibold">🌈 WLED</h3>
         {wled.map((d) => (
-          <div key={d.id} className="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
-            <TextInput className={field} value={d.name} placeholder="Name" onCommit={(name) => update(d.id, { name })} aria-label="Name" />
-            <TextInput className={field} value={d.host} placeholder="IP, e.g. 192.168.1.50" onCommit={(host) => update(d.id, { host: host.trim() })} aria-label="IP address" />
-            <TestButton
-              run={() =>
-                api.testAction({ type: 'wled', deviceId: d.id, mode: 'toggle', preset: 1, color: '#ffffff', brightness: 255, effect: 0, fadeMs: 0 })
-              }
-            />
-            <button onClick={() => setWled(wled.filter((x) => x.id !== d.id))} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Remove">✕</button>
+          <div key={d.id} className="flex flex-col gap-2 rounded-lg border border-slate-800 p-3">
+            <div className="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
+              <TextInput className={field} value={d.name} placeholder="Name" onCommit={(name) => update(d.id, { name })} aria-label="Name" />
+              <TextInput className={field} value={d.host} placeholder="IP, e.g. 192.168.1.50" onCommit={(host) => update(d.id, { host: host.trim() })} aria-label="IP address" />
+              <TestButton
+                run={() =>
+                  api.testAction({ type: 'wled', deviceId: d.id, mode: 'toggle', preset: 1, color: '#ffffff', brightness: 255, effect: 0, fadeMs: 0 })
+                }
+              />
+              <button onClick={() => setWled(wled.filter((x) => x.id !== d.id))} className="px-1 text-slate-500 hover:text-slate-200" aria-label="Remove">✕</button>
+            </div>
+            <PixelLayoutRow device={d} status={pixelStatus[d.id]} simulate={integrations.pixels.simulate} onChange={(pixels) => update(d.id, { pixels })} />
           </div>
         ))}
         <button onClick={() => setWled([...wled, { id: crypto.randomUUID(), name: `WLED ${wled.length + 1}`, host: '' }])} className={`${smallBtn} self-start`}>
           + Add WLED device
         </button>
-        <p className={hint}>Test toggles the light on or off.</p>
+        <p className={hint}>
+          Test toggles the light on or off. <b>Pixels</b> lets Control Center draw on a device itself (🟪 Pixels in 💡 Lights): on that WLED, turn on
+          Config → Sync Interfaces → Realtime → <b>Receive UDP realtime</b> and keep <b>Respect LED Maps</b> on, so a wall's own 2D setup handles
+          its wiring. When Control Center stops drawing, the device goes back to its own presets and effects.
+        </p>
       </section>
 
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-5">
@@ -945,6 +958,80 @@ function LightingTab({ integrations, set, api }: TabProps) {
         </p>
       </section>
     </>
+  )
+}
+
+/** A WLED device's pixel layout: off, a strip or a matrix, plus its size and brightness limit. */
+function PixelLayoutRow({ device, status, simulate, onChange }: { device: WledDevice; status?: PixelStatus; simulate: boolean; onChange: (p: PixelLayout | undefined) => void }) {
+  const p = device.pixels
+  const set = (patch: Partial<PixelLayout>): void => onChange({ ...(p ?? DEFAULT_PIXEL_LAYOUT), ...patch })
+  const s = pixelStatusText(device, status, simulate)
+  // WLED's own numbers, offered when they differ from what's set here.
+  const fromWled: Partial<PixelLayout> | null =
+    !p || !status?.reachable
+      ? null
+      : p.kind === 'matrix' && status.matrix
+        ? status.matrix.w !== p.width || status.matrix.h !== p.height
+          ? { width: status.matrix.w, height: status.matrix.h }
+          : null
+        : p.kind === 'strip' && status.ledCount !== undefined && status.ledCount !== p.width
+          ? { width: status.ledCount }
+          : null
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+      <span className="text-slate-300">Pixels</span>
+      <div className="flex gap-1" role="radiogroup" aria-label={`Pixels on ${device.name}`}>
+        {(
+          [
+            [null, 'Off'],
+            ['strip', 'Strip'],
+            ['matrix', 'Matrix']
+          ] as const
+        ).map(([kind, text]) => (
+          <button
+            key={text}
+            role="radio"
+            aria-checked={(p?.kind ?? null) === kind}
+            onClick={() => onChange(kind === null ? undefined : { ...DEFAULT_PIXEL_LAYOUT, ...p, kind, ...(kind === 'matrix' && p?.kind !== 'matrix' ? { width: 32, height: 16 } : {}) })}
+            className={`rounded-md px-2.5 py-1 text-xs ${(p?.kind ?? null) === kind ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+      {p && (
+        <>
+          <span className="flex items-center gap-1.5">
+            <NumberInput className={`${field} w-16`} min={1} max={4096} value={p.width} onCommit={(width) => set({ width })} aria-label={p.kind === 'strip' ? 'Number of LEDs' : 'Columns'} />
+            {p.kind === 'matrix' ? (
+              <>
+                ×
+                <NumberInput className={`${field} w-14`} min={1} max={256} value={p.height} onCommit={(height) => set({ height })} aria-label="Rows" />
+              </>
+            ) : (
+              <span className="text-xs text-slate-400">LEDs</span>
+            )}
+          </span>
+          {p.kind === 'strip' && (
+            <label className="flex items-center gap-1.5 text-xs" title="How the preview draws it: standing up with the first LED at the bottom, or lying across from the left">
+              <input type="checkbox" checked={p.upright} onChange={(e) => set({ upright: e.target.checked })} className="accent-sky-400" />
+              Standing up
+            </label>
+          )}
+          <label className="flex items-center gap-1.5 text-xs" title="Nothing Control Center sends is brighter than this">
+            Max brightness
+            <input type="range" min={10} max={100} step={5} value={p.maxBrightness} onChange={(e) => set({ maxBrightness: Number(e.target.value) })} className="w-20 accent-sky-400" />
+            <span className="w-8 tabular-nums text-slate-400">{p.maxBrightness}%</span>
+          </label>
+          {fromWled && (
+            <button onClick={() => set(fromWled)} className="rounded-md px-2 py-0.5 text-xs text-sky-300 ring-1 ring-inset ring-sky-700 hover:bg-slate-800">
+              Use WLED's size ({fromWled.height ? `${fromWled.width} × ${fromWled.height}` : `${fromWled.width} LEDs`})
+            </button>
+          )}
+          <span className={`text-xs ${s.tone === 'ok' ? 'text-emerald-400' : s.tone === 'bad' ? 'text-red-400' : s.tone === 'warn' ? 'text-amber-300' : 'text-slate-400'}`}>{s.text}</span>
+        </>
+      )}
+    </div>
   )
 }
 

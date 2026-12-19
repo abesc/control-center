@@ -21,6 +21,7 @@ import { imageFrom, type IncomingImage } from '@/lib/imageDrop'
 import { TOURS, type TourName } from '@/lib/tour'
 import { useHeaderFit } from '@/lib/useHeaderFit'
 import { useDesktop } from '@/lib/useDesktop'
+import { usePixelEngine } from '@/lib/pixels/usePixels'
 import { shortMidi, useMidi } from '@/lib/useMidi'
 
 const MIN_COLUMNS = 2
@@ -31,6 +32,8 @@ export function DesktopApp() {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
     getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues
   } = useDesktop()
+  // Draws and streams pixels for WLED devices with a pixel layout; keeps running when the dock is closed.
+  const pixelEngine = usePixelEngine(api, state)
   const fadeBtn = useRef<HTMLButtonElement>(null)
   const stopBtn = useRef<HTMLButtonElement>(null)
   // Flash the button that just ran, so it's clear the keypress (or pad, or tablet) worked.
@@ -112,7 +115,19 @@ export function DesktopApp() {
       return false
     }
   })
+  // Lights popped out into its own window: the header button brings that window forward instead.
+  const [lightsWindow, setLightsWindow] = useState(false)
+  useEffect(
+    () =>
+      api.onLightsWindow((open) => {
+        setLightsWindow(open)
+        if (open) setLightsOpen(false)
+      }),
+    [api]
+  )
+  useEffect(() => api.onDockLights(() => setLightsOpen(true)), [api])
   const toggleLights = useCallback(() => {
+    if (lightsWindow) return void api.openLightsWindow()
     setLightsOpen((open) => {
       try {
         localStorage.setItem('cc-lights', open ? 'closed' : 'open')
@@ -121,7 +136,7 @@ export function DesktopApp() {
       }
       return !open
     })
-  }, [])
+  }, [api, lightsWindow])
   // Cue list drag mode: tiles drag into the list instead of playing.
   const [cueDrag, setCueDrag] = useState(false)
   const recording = useRef(false)
@@ -501,10 +516,10 @@ export function DesktopApp() {
           <div data-tour="lights" className="flex items-center gap-2">
             <button
               onClick={toggleLights}
-              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen || lightsWindow ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
               title="Live faders for your DMX lights"
               aria-label="Lights"
-              aria-pressed={lightsOpen}
+              aria-pressed={lightsOpen || lightsWindow}
             >
               💡<span className="group-data-[fit~=labels]/bar:hidden"> Lights</span>
             </button>
@@ -758,7 +773,7 @@ export function DesktopApp() {
         />
       )}
 
-      {lightsOpen && !trimming && !(editing && selected) && <LightsDock state={state} api={api} onClose={toggleLights} />}
+      {lightsOpen && !trimming && !(editing && selected) && <LightsDock state={state} api={api} onClose={toggleLights} pixels={pixelEngine} />}
 
       {board && <NowPlaying tiles={state.tiles} playback={playback} onSeek={seek} onPauseResume={togglePause} onStop={stopTile} />}
 

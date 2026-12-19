@@ -7,6 +7,8 @@ import type {
   FreesoundResult,
   FreesoundSearch,
   ImageResult,
+  PixelStatus,
+  PixelTest,
   PlaybackState,
   RemoteCommand,
   Scene,
@@ -74,6 +76,30 @@ export interface DesktopApi {
   /** Run actions now (timed cues). Errors arrive through onError. */
   runActionList(actions: DeviceAction[]): Promise<void>
   sendSoundFrame(frame: SoundFrame): void
+  /** Pixel frames by WLED device id (RGB, logical order), drawn in the desktop window. */
+  sendPixelFrames(frames: Record<string, Uint8Array>): void
+  /** Stop streaming to these devices and hand them back to WLED's own looks. */
+  releasePixels(ids: string[]): void
+  pixelStatus(): Promise<Record<string, PixelStatus>>
+  onPixelStatus(cb: (status: Record<string, PixelStatus>) => void): () => void
+  /** The popout window gets every frame sent; an empty frame means that device was handed back. */
+  onPixelFrames(cb: (frames: Record<string, Uint8Array> | null) => void): () => void
+  openPixelWindow(): Promise<void>
+  /** Whether the pixel popout window is open. */
+  onPixelWindow(cb: (open: boolean) => void): () => void
+  /** From the popped-out Lights window to the pixel engine in the desktop window. */
+  sendPixelControl(msg: PixelControlMessage): void
+  onPixelControl(cb: (msg: PixelControlMessage) => void): () => void
+  /** The desktop window's current test pattern, for the popped-out Lights window. */
+  reportPixelTest(test: PixelTest | null): void
+  onPixelTest(cb: (test: PixelTest | null) => void): () => void
+  /** The whole Lights panel in its own window, and back into the desktop window. */
+  openLightsWindow(): Promise<void>
+  dockLights(): Promise<void>
+  onLightsWindow(cb: (open: boolean) => void): () => void
+  onDockLights(cb: () => void): () => void
+  /** Run a command in the desktop window, as the remote does (Stop All and Fade All keys from other windows). */
+  sendCommand(cmd: RemoteCommand): void
   createScene(name: string): Promise<string>
   updateScene(id: string, patch: Partial<Omit<Scene, 'id'>>): Promise<void>
   deleteScene(id: string): Promise<void>
@@ -136,3 +162,5 @@ declare global {
     cc?: DesktopApi
   }
 }
+
+export type PixelControlMessage = { type: 'hello' } | { type: 'test'; test: PixelTest | null } | { type: 'handBack' }

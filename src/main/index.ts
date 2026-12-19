@@ -13,6 +13,7 @@ import { extractProfile, listSounds, PROFILE_FORMAT, type ProfileManifest, type 
 import { RemoteServer } from './remote'
 import { type Layout, Store, storeFile } from './store'
 import { Updates } from './updates'
+import { WindowPlaces } from './windowPlaces'
 
 // CC_USER_DATA points the app at a separate settings folder (testing, or a second profile).
 if (process.env.CC_USER_DATA) app.setPath('userData', process.env.CC_USER_DATA)
@@ -29,9 +30,14 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 
 const imagesDir = join(app.getPath('userData'), 'images')
 const store = new Store(storeFile(app.getPath('userData')))
+const places = WindowPlaces.in(app.getPath('userData'))
 const library = new Library(store)
 let playback: PlaybackState = {}
 let win: BrowserWindow | null = null
+/** The pixel preview popped out into its own window, e.g. for a second screen. */
+let pixelWin: BrowserWindow | null = null
+/** The whole Lights panel (faders and pixels) popped out into its own window. */
+let lightsWin: BrowserWindow | null = null
 const updates = new Updates((s) => win?.webContents.send('update', s))
 
 function reportError(msg: string): void {
@@ -39,7 +45,11 @@ function reportError(msg: string): void {
   win?.webContents.send('error', msg)
 }
 
-const integrations = new Integrations(store, reportError)
+const integrations = new Integrations(store, reportError, (status) => {
+  win?.webContents.send('pixels:status', status)
+  pixelWin?.webContents.send('pixels:status', status)
+  lightsWin?.webContents.send('pixels:status', status)
+})
 
 /** The state remote clients see: the same, minus the password. */
 function remoteState(): AppState {
@@ -97,9 +107,66 @@ function createWindow(): void {
       backgroundThrottling: false
     }
   })
-  win.on('closed', () => (win = null))
+  // Closing the main window quits, so the extra windows it takes along should reopen next time.
+  win.on('close', () => (places.quitting = true))
+  // Bring back the windows that were popped out when the app last quit.
+  win.webContents.once('did-finish-load', () => {
+    if (places.wasOpen('lights')) openLightsWindow()
+    if (places.wasOpen('pixels')) openPixelWindow()
+  })
+  win.on('closed', () => {
+    win = null
+    pixelWin?.close()
+    lightsWin?.close()
+  })
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+function openLightsWindow(): void {
+  if (lightsWin) return lightsWin.focus()
+  lightsWin = new BrowserWindow({
+    width: 1200,
+    height: 560,
+    ...places.bounds('lights'),
+    minWidth: 640,
+    minHeight: 300,
+    backgroundColor: store.settings.theme.background,
+    title: 'Control Center Lights',
+    autoHideMenuBar: true,
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: false, backgroundThrottling: false }
+  })
+  lightsWin.on('closed', () => {
+    lightsWin = null
+    win?.webContents.send('lights:popout', false)
+  })
+  places.track('lights', lightsWin)
+  win?.webContents.send('lights:popout', true)
+  if (process.env.ELECTRON_RENDERER_URL) void lightsWin.loadURL(`${process.env.ELECTRON_RENDERER_URL}/lights.html`)
+  else void lightsWin.loadFile(join(__dirname, '../renderer/lights.html'))
+}
+
+function openPixelWindow(): void {
+  if (pixelWin) return pixelWin.focus()
+  pixelWin = new BrowserWindow({
+    width: 1000,
+    height: 420,
+    ...places.bounds('pixels'),
+    minWidth: 320,
+    minHeight: 160,
+    backgroundColor: '#000000',
+    title: 'Control Center Pixels',
+    autoHideMenuBar: true,
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: false, backgroundThrottling: false }
+  })
+  pixelWin.on('closed', () => {
+    pixelWin = null
+    win?.webContents.send('pixels:popout', false)
+  })
+  places.track('pixels', pixelWin)
+  win?.webContents.send('pixels:popout', true)
+  if (process.env.ELECTRON_RENDERER_URL) void pixelWin.loadURL(`${process.env.ELECTRON_RENDERER_URL}/pixels.html`)
+  else void pixelWin.loadFile(join(__dirname, '../renderer/pixels.html'))
 }
 
 // ---- media protocol: cc-media://library/<path> and cc-media://images/<name> ---
@@ -265,6 +332,30 @@ function registerIpc(): void {
 
   // Device actions from a timed cue in a playing track.
   ipcMain.handle('actions:run', (_e, actions: DeviceAction[]) => void integrations.run(actions))
+  ipcMain.on('pixels:frame', (_e, frames: Record<string, Uint8Array>) => {
+    integrations.pixels.frame(frames)
+    pixelWin?.webContents.send('pixels:frames', frames)
+    lightsWin?.webContents.send('pixels:frames', frames)
+  })
+  ipcMain.on('pixels:release', (_e, ids: string[]) => {
+    integrations.pixels.release(ids)
+    // An empty frame tells the popout that device stopped.
+    const stopped = Object.fromEntries(ids.map((id) => [id, new Uint8Array(0)]))
+    pixelWin?.webContents.send('pixels:frames', stopped)
+    lightsWin?.webContents.send('pixels:frames', stopped)
+  })
+  // The popped-out Lights window drives the pixel engine, which lives in the desktop window.
+  ipcMain.on('pixels:control', (_e, msg: unknown) => win?.webContents.send('pixels:control', msg))
+  ipcMain.on('pixels:test', (_e, test: unknown) => lightsWin?.webContents.send('pixels:test', test))
+  ipcMain.handle('lights:popout', () => openLightsWindow())
+  ipcMain.handle('lights:dock', () => {
+    lightsWin?.close()
+    win?.webContents.send('lights:dock')
+  })
+  // Stop All / Fade All keys pressed in another window.
+  ipcMain.on('command:send', (_e, cmd: RemoteCommand) => sendCommand(cmd))
+  ipcMain.handle('pixels:status', () => integrations.pixels.snapshot())
+  ipcMain.handle('pixels:popout', () => openPixelWindow())
   ipcMain.on('soundsync:frame', (_e, frame: SoundFrame) => integrations.sendSoundFrame(frame))
 
   // ---- scenes ----
@@ -634,6 +725,8 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit())
 
 app.on('before-quit', () => {
+  places.quitting = true
+  places.flush()
   store.flush()
   integrations.close()
   void library.stop()

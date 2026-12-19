@@ -53,6 +53,7 @@ function mergeIntegrations(base: IntegrationSettings, patch?: Partial<Integratio
     soundSync: { ...base.soundSync, ...patch?.soundSync },
     music: { ...base.music, ...patch?.music },
     flashSafe: { ...base.flashSafe, ...patch?.flashSafe },
+    pixels: { ...base.pixels, ...patch?.pixels },
     spotify: { ...base.spotify, ...patch?.spotify }
   }
 }
