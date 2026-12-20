@@ -17,7 +17,10 @@ import {
 import type { DesktopApi } from '../../../preload/api'
 import { NumberInput, TextInput } from './Field'
 import { PixelsPanel } from './PixelsPanel'
+import { LyricsPanel } from './LyricsPanel'
 import type { PixelControl } from '@/lib/pixels/engine'
+
+type LightsView = 'faders' | 'pixels' | 'lyrics'
 
 type Change = { channel: number; value: number }
 
@@ -68,14 +71,15 @@ interface Props {
  */
 export function LightsDock({ state, api, onClose, pixels, windowed = false }: Props) {
   // DMX faders or the pixel preview; remembered on this computer.
-  const [view, setViewState] = useState<'faders' | 'pixels'>(() => {
+  const [view, setViewState] = useState<LightsView>(() => {
     try {
-      return localStorage.getItem('cc-lights-view') === 'pixels' ? 'pixels' : 'faders'
+      const v = localStorage.getItem('cc-lights-view')
+      return v === 'pixels' || v === 'lyrics' ? v : 'faders'
     } catch {
       return 'faders'
     }
   })
-  const setView = (v: 'faders' | 'pixels'): void => {
+  const setView = (v: LightsView): void => {
     setViewState(v)
     try {
       localStorage.setItem('cc-lights-view', v)
@@ -199,7 +203,8 @@ export function LightsDock({ state, api, onClose, pixels, windowed = false }: Pr
           {(
             [
               ['faders', '💡 Faders'],
-              ['pixels', '🟪 Pixels']
+              ['pixels', '🟪 Pixels'],
+              ['lyrics', '🎤 Lyrics']
             ] as const
           ).map(([v, text]) => (
             <button
@@ -318,7 +323,9 @@ export function LightsDock({ state, api, onClose, pixels, windowed = false }: Pr
 
       {faders && !setup && musicPanel && fixtures.length > 0 && <MusicPanel music={music} count={musicIds.length} onChange={setMusic} />}
 
-      {!faders ? (
+      {view === 'lyrics' ? (
+        <LyricsPanel state={state} api={api} engine={pixels} fill={windowed} />
+      ) : !faders ? (
         <PixelsPanel state={state} api={api} engine={pixels} fill={windowed} />
       ) : setup ? (
         <FixtureSetup api={api} state={state} />

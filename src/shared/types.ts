@@ -437,11 +437,83 @@ export interface PixelStatus {
 
 export type PixelTestPattern = 'first' | 'dot' | 'orientation' | 'colors'
 
+/** A song for the LED wall: one step per line. A blank line is a dark step. */
+export interface Song {
+  id: string
+  title: string
+  lines: string[]
+  /** 'auto' decides each line from its letters. */
+  direction: 'auto' | 'rtl' | 'ltr'
+  /** The tile that plays this song's track, if any. */
+  tileId?: string
+}
+
+/** The bitmap fonts bundled for the wall (lib/pixels/fonts.generated.ts). */
+export type PixelFontId = 'small' | 'large' | 'bold' | 'tall'
+
+export interface LyricsSettings {
+  /** Walls (matrix devices) that show lyrics; empty means every matrix. */
+  deviceIds: string[]
+  /** One big line, two small lines, or whichever fits (scrolling when neither does). */
+  layout: 'auto' | 'one' | 'two'
+  /** For one line. */
+  font: PixelFontId
+  /** For two lines. */
+  smallFont: PixelFontId
+  /** #rrggbb */
+  color: string
+  /** 'start' puts Hebrew lines on the right and English on the left. */
+  align: 'center' | 'start'
+  transition: 'cut' | 'fade'
+  /** Pixels per second for lines too long to fit. */
+  scrollSpeed: number
+  /** Hebrew vowel points and cantillation marks; off by default, as they don't fit at this size. */
+  keepMarks: boolean
+}
+
+export const DEFAULT_LYRICS: LyricsSettings = {
+  deviceIds: [],
+  layout: 'auto',
+  font: 'bold',
+  smallFont: 'small',
+  color: '#ffffff',
+  align: 'center',
+  transition: 'fade',
+  scrollSpeed: 24,
+  keepMarks: false
+}
+
+/** What's on the wall: a song and its step. -1 is before the first line, lines.length after the last. */
+export interface LyricsLive {
+  songId: string
+  index: number
+  /** Dark for now, keeping the place. */
+  blank: boolean
+}
+
 export interface PixelTest {
   pattern: PixelTestPattern
   /** One device, or null for every pixel device. */
   deviceId: string | null
 }
+
+/** What the pixel engine is drawing right now. */
+export interface PixelLive {
+  test: PixelTest | null
+  lyrics: LyricsLive | null
+}
+
+/** Everything that can drive the pixel engine (the desktop window, the Lights window, later the tablet and cues). */
+export type PixelCommand =
+  | { type: 'test'; test: PixelTest | null }
+  /** Stop everything and give every device back to WLED. */
+  | { type: 'handBack' }
+  /** Put a song on the wall (before its first line unless an index is given). */
+  | { type: 'lyricsLoad'; songId: string; index?: number }
+  | { type: 'lyricsStep'; delta: number }
+  /** Dark while keeping the place; toggles without a value. */
+  | { type: 'lyricsBlank'; blank?: boolean }
+  | { type: 'lyricsStop' }
 
 export type OutletKind = 'shelly-gen1' | 'shelly-gen2' | 'tasmota' | 'kasa' | 'sonoff-diy'
 
@@ -492,6 +564,7 @@ export interface IntegrationSettings {
     /** Draw frames and show them in the preview without sending anything. */
     simulate: boolean
   }
+  lyrics: LyricsSettings
   spotify: {
     /** From the user's own app at developer.spotify.com. */
     clientId: string
@@ -672,6 +745,8 @@ export interface AppState {
   spotify: { connected: boolean; user: string | null }
   scenes: Scene[]
   cueLists: CueList[]
+  /** Lyrics for the LED wall. */
+  songs: Song[]
   /** The list GO (Space, the tablet, Companion, MIDI) runs. */
   activeCueListId: string | null
   /** Which image search the app uses: Brave with a key, otherwise Wikimedia. */
@@ -917,6 +992,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     },
     flashSafe: { enabled: false, rampMs: 1000 },
     pixels: { simulate: false },
+    lyrics: DEFAULT_LYRICS,
     spotify: { clientId: '', deviceId: '' }
   }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { AppState, PixelTest } from '@shared/types'
+import type { AppState, PixelLive } from '@shared/types'
 import { LightsDock } from '@/components/LightsDock'
 import type { PixelControl, PixelFrames } from '@/lib/pixels/engine'
 import { applyTheme } from '@/lib/theme'
@@ -8,19 +8,18 @@ const api = window.cc!
 
 /** A relay to the pixel engine, which lives in the desktop window. */
 function remotePixels(): PixelControl {
-  let test: PixelTest | null = null
-  const listeners = new Set<(t: PixelTest | null) => void>()
-  api.onPixelTest((t) => {
-    test = t
-    listeners.forEach((f) => f(t))
+  let live: PixelLive = { test: null, lyrics: null }
+  const listeners = new Set<(l: PixelLive) => void>()
+  api.onPixelLive((l) => {
+    live = l
+    listeners.forEach((f) => f(l))
   })
   api.sendPixelControl({ type: 'hello' })
   return {
     complete: false,
-    getTest: () => test,
-    setTest: (t) => api.sendPixelControl({ type: 'test', test: t }),
-    handBackAll: () => api.sendPixelControl({ type: 'handBack' }),
-    onTest: (cb) => {
+    getLive: () => live,
+    command: (cmd) => api.sendPixelControl({ type: 'command', cmd }),
+    onLive: (cb) => {
       listeners.add(cb)
       return () => listeners.delete(cb)
     },

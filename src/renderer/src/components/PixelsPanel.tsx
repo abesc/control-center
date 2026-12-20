@@ -3,7 +3,7 @@ import { type AppState, type PixelStatus, type WledDevice, pixelCount } from '@s
 import type { DesktopApi } from '../../../preload/api'
 import type { PixelControl, PixelTest } from '@/lib/pixels/engine'
 import { TEST_PATTERNS } from '@/lib/pixels/patterns'
-import { usePixelStatus } from '@/lib/pixels/usePixels'
+import { usePixelLive, usePixelStatus } from '@/lib/pixels/usePixels'
 import { PixelPreview } from './PixelPreview'
 
 /** One line about a device: whether it's reachable and streaming, and whether WLED's own LED count matches the layout here. */
@@ -29,12 +29,11 @@ export function PixelsPanel({ state, api, engine, fill = false }: { state: AppSt
   const devices = state.settings.integrations.wled.filter((d) => d.pixels)
   const simulate = state.settings.integrations.pixels.simulate
   const status = usePixelStatus(api)
-  const [test, setTest] = useState<PixelTest | null>(engine.getTest())
-  useEffect(() => engine.onTest(setTest), [engine])
+  const test = usePixelLive(engine).test
   const subscribe = useCallback((cb: (f: Map<string, Uint8Array> | null) => void) => engine.subscribe(cb), [engine])
   const target = test?.deviceId ?? ''
   const run = (pattern: PixelTest['pattern'] | null, deviceId = test?.deviceId ?? null): void =>
-    engine.setTest(pattern ? { pattern, deviceId } : null)
+    engine.command({ type: 'test', test: pattern ? { pattern, deviceId } : null })
   const hint = TEST_PATTERNS.find((p) => p.id === test?.pattern)?.hint
 
   if (!devices.length) {
@@ -108,7 +107,7 @@ export function PixelsPanel({ state, api, engine, fill = false }: { state: AppSt
         </label>
         <div className="flex gap-1.5">
           <button
-            onClick={() => engine.handBackAll()}
+            onClick={() => engine.command({ type: 'handBack' })}
             className="flex-1 rounded-md bg-slate-800 px-2 py-1.5 text-xs hover:bg-slate-700"
             title="Stop drawing and give every device back to its own WLED presets and effects at once"
           >

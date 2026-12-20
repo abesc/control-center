@@ -1,31 +1,42 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { AppState, PixelStatus } from '@shared/types'
+import type { AppState, PixelLive, PixelStatus } from '@shared/types'
 import type { DesktopApi } from '../../../../preload/api'
-import { PixelEngine } from './engine'
+import { type PixelControl, PixelEngine } from './engine'
 
 /** The desktop window's pixel engine, kept in step with settings. Lives as long as the window. */
 export function usePixelEngine(api: DesktopApi, state: AppState | null): PixelEngine {
   const engine = useMemo(() => new PixelEngine({ send: (f) => api.sendPixelFrames(f), release: (ids) => api.releasePixels(ids) }), [api])
   const wled = state?.settings.integrations.wled
   const safe = state?.settings.integrations.flashSafe
+  const songs = state?.songs
+  const lyrics = state?.settings.integrations.lyrics
   useEffect(() => {
-    if (wled && safe) engine.configure(wled, safe)
-  }, [engine, wled, safe])
+    if (wled && safe && songs && lyrics) engine.configure(wled, safe, songs, lyrics)
+  }, [engine, wled, safe, songs, lyrics])
   useEffect(() => () => engine.close(), [engine])
   // The popped-out Lights window drives this engine from afar.
   useEffect(() => {
-    const offTest = engine.onTest((test) => api.reportPixelTest(test))
+    const offLive = engine.onLive((live) => api.reportPixelLive(live))
     const offControl = api.onPixelControl((msg) => {
-      if (msg.type === 'hello') api.reportPixelTest(engine.getTest())
-      else if (msg.type === 'test') engine.setTest(msg.test)
-      else engine.handBackAll()
+      if (msg.type === 'hello') api.reportPixelLive(engine.getLive())
+      else engine.command(msg.cmd)
     })
     return () => {
-      offTest()
+      offLive()
       offControl()
     }
   }, [api, engine])
   return engine
+}
+
+/** What the engine (or the relay to it) is drawing, kept current. */
+export function usePixelLive(control: PixelControl): PixelLive {
+  const [live, setLive] = useState<PixelLive>(control.getLive())
+  useEffect(() => {
+    setLive(control.getLive())
+    return control.onLive(setLive)
+  }, [control])
+  return live
 }
 
 /** Each pixel device's status from main: reachable, streaming, what WLED reports. */

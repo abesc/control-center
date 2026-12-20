@@ -8,10 +8,12 @@ import type {
   FreesoundSearch,
   ImageResult,
   PixelStatus,
-  PixelTest,
+  PixelCommand,
+  PixelLive,
   PlaybackState,
   RemoteCommand,
   Scene,
+  Song,
   SoundFrame,
   Tile
 } from '../shared/types'
@@ -76,6 +78,9 @@ export interface DesktopApi {
   /** Run actions now (timed cues). Errors arrive through onError. */
   runActionList(actions: DeviceAction[]): Promise<void>
   sendSoundFrame(frame: SoundFrame): void
+  createSong(title: string): Promise<string>
+  updateSong(id: string, patch: Partial<Omit<Song, 'id'>>): Promise<void>
+  deleteSong(id: string): Promise<void>
   /** Pixel frames by WLED device id (RGB, logical order), drawn in the desktop window. */
   sendPixelFrames(frames: Record<string, Uint8Array>): void
   /** Stop streaming to these devices and hand them back to WLED's own looks. */
@@ -90,9 +95,9 @@ export interface DesktopApi {
   /** From the popped-out Lights window to the pixel engine in the desktop window. */
   sendPixelControl(msg: PixelControlMessage): void
   onPixelControl(cb: (msg: PixelControlMessage) => void): () => void
-  /** The desktop window's current test pattern, for the popped-out Lights window. */
-  reportPixelTest(test: PixelTest | null): void
-  onPixelTest(cb: (test: PixelTest | null) => void): () => void
+  /** What the desktop window's pixel engine is drawing, for the popped-out Lights window. */
+  reportPixelLive(live: PixelLive): void
+  onPixelLive(cb: (live: PixelLive) => void): () => void
   /** The whole Lights panel in its own window, and back into the desktop window. */
   openLightsWindow(): Promise<void>
   dockLights(): Promise<void>
@@ -163,4 +168,4 @@ declare global {
   }
 }
 
-export type PixelControlMessage = { type: 'hello' } | { type: 'test'; test: PixelTest | null } | { type: 'handBack' }
+export type PixelControlMessage = { type: 'hello' } | { type: 'command'; cmd: PixelCommand }

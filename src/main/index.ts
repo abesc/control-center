@@ -3,7 +3,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, Song, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
@@ -346,7 +346,7 @@ function registerIpc(): void {
   })
   // The popped-out Lights window drives the pixel engine, which lives in the desktop window.
   ipcMain.on('pixels:control', (_e, msg: unknown) => win?.webContents.send('pixels:control', msg))
-  ipcMain.on('pixels:test', (_e, test: unknown) => lightsWin?.webContents.send('pixels:test', test))
+  ipcMain.on('pixels:live', (_e, live: unknown) => lightsWin?.webContents.send('pixels:live', live))
   ipcMain.handle('lights:popout', () => openLightsWindow())
   ipcMain.handle('lights:dock', () => {
     lightsWin?.close()
@@ -363,6 +363,9 @@ function registerIpc(): void {
   ipcMain.handle('scene:update', (_e, id: string, patch: Partial<Omit<Scene, 'id'>>) => store.updateScene(id, patch))
   ipcMain.handle('scene:delete', (_e, id: string) => store.deleteScene(id))
   ipcMain.handle('scene:capture', () => integrations.capture())
+  ipcMain.handle('song:create', (_e, title: string) => store.createSong(title))
+  ipcMain.handle('song:update', (_e, id: string, patch: Partial<Omit<Song, 'id'>>) => store.updateSong(id, patch))
+  ipcMain.handle('song:delete', (_e, id: string) => store.deleteSong(id))
 
   // ---- live DMX faders ----
   ipcMain.handle('dmx:values', () => ({ base: integrations.dmx.current(), out: integrations.dmx.output() }))
