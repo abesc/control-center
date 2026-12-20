@@ -376,7 +376,11 @@ function AppearanceTab({ state, api }: { state: AppState; api: DesktopApi }) {
 function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi: MidiApi }) {
   const m = state.settings.midi
   const set = (patch: Partial<typeof m>): void => void api.updateSettings({ midi: { ...m, ...patch } })
-  const learnRow = (target: 'stopAll' | 'fadeAll' | 'go' | 'cuePrevious' | 'masterVolume' | 'cueVolume', text: string, needs: string) => {
+  const learnRow = (
+    target: 'stopAll' | 'fadeAll' | 'go' | 'cuePrevious' | 'lyricsNext' | 'lyricsPrevious' | 'lyricsBlank' | 'masterVolume' | 'cueVolume',
+    text: string,
+    needs: string
+  ) => {
     const isLearning = midi.learning?.kind === target
     const b = m[target]
     return (
@@ -423,6 +427,9 @@ function MidiTab({ state, api, midi }: { state: AppState; api: DesktopApi; midi:
             {learnRow('stopAll', 'Stop all', 'pad or button')}
             {learnRow('go', 'Cue list GO', 'pad or button')}
             {learnRow('cuePrevious', 'Previous cue', 'pad or button')}
+            {learnRow('lyricsNext', 'Lyrics: next line', 'pad or button')}
+            {learnRow('lyricsPrevious', 'Lyrics: previous line', 'pad or button')}
+            {learnRow('lyricsBlank', 'Lyrics: blank', 'pad or button')}
             {learnRow('masterVolume', 'Master volume', 'fader or knob')}
             {learnRow('cueVolume', 'Cue volume', 'fader or knob')}
             <p className={hint}>

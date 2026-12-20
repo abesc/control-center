@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, createContext, useContext, useEffect, useState } from 'react'
 import {
   type DeviceAction,
   type DmxAction,
   type Fixture,
   type IntegrationSettings,
+  type LyricsOp,
+  type Song,
   type MusicStyle,
   type Scene,
   type SpotifyCommand,
@@ -11,10 +13,14 @@ import {
   type WledMode,
   ACTION_ICONS,
   ACTION_LABELS,
+  LYRICS_OP_LABELS,
   MUSIC_STYLE_LABELS,
   describeDmxChannel
 } from '@shared/types'
 import { NumberInput, TextInput } from './Field'
+
+/** The song library, for Lyrics actions; provided by the desktop window. */
+export const SongsContext = createContext<Song[]>([])
 
 export const field = 'w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
 export const label = 'mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400'
@@ -42,6 +48,8 @@ export function newAction(type: DeviceAction['type'], integrations: IntegrationS
       return { type, command: 'play', uri: '', volume: 50 }
     case 'music':
       return { type, state: 'on', style: null }
+    case 'lyrics':
+      return { type, op: 'load', songId: null, line: null }
   }
 }
 
@@ -92,6 +100,7 @@ interface Props {
 
 export function ActionEditor({ action, integrations, scenes, onChange, onRemove, onTest, loadEffects }: Props) {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const songs = useContext(SongsContext)
   const test = async (): Promise<void> => {
     setResult(null)
     const err = await onTest()
@@ -190,6 +199,33 @@ export function ActionEditor({ action, integrations, scenes, onChange, onRemove,
               </select>
             )}
             <p className="text-xs text-slate-500">Lights that follow the music are chosen in 💡 Lights → Music.</p>
+          </>
+        )}
+        {action.type === 'lyrics' && (
+          <>
+            <select className={field} value={action.op} onChange={(e) => onChange({ ...action, op: e.target.value as LyricsOp })} aria-label="Lyrics">
+              {Object.entries(LYRICS_OP_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            {action.op === 'load' &&
+              (songs.length ? (
+                <>
+                  <select className={field} value={action.songId ?? ''} onChange={(e) => onChange({ ...action, songId: e.target.value || null, line: null })} aria-label="Song">
+                    {!songs.some((s) => s.id === action.songId) && <option value="">Choose a song…</option>}
+                    {songs.map((s) => <option key={s.id} value={s.id}>{s.title || 'Untitled'}</option>)}
+                  </select>
+                  <select className={field} value={action.line ?? 0} onChange={(e) => onChange({ ...action, line: Number(e.target.value) || null })} aria-label="Start at">
+                    <option value={0}>Dark, ready for its first line</option>
+                    {(songs.find((s) => s.id === action.songId)?.lines ?? []).map((l, i) => (
+                      <option key={i} value={i + 1}>
+                        Line {i + 1}: {l || '(dark)'}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <p className="text-xs text-slate-500">Add songs in 💡 Lights → 🎤 Lyrics.</p>
+              ))}
+            {action.op === 'blank' && <p className="text-xs text-slate-500">The wall goes dark and keeps its place; the next line brings it back.</p>}
           </>
         )}
         {action.type === 'outlet' && (

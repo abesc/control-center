@@ -1,4 +1,4 @@
-import { type AppSettings, type DeviceAction, type PixelStatus, type Scene, type SoundFrame, type TileAction, fixtureEnd } from '@shared/types'
+import { type AppSettings, type DeviceAction, type LyricsCommand, type PixelStatus, type Scene, type SoundFrame, type TileAction, fixtureEnd, lyricsCommand } from '@shared/types'
 import type { Store } from '../store'
 import { DmxOutput } from './dmx'
 import { MusicLights } from './music'
@@ -22,7 +22,9 @@ export class Integrations {
   constructor(
     private readonly store: Store,
     private readonly onError: (msg: string) => void,
-    onPixelStatus: (status: Record<string, PixelStatus>) => void
+    onPixelStatus: (status: Record<string, PixelStatus>) => void,
+    /** Lyrics run in the desktop window's pixel engine; this hands them over. */
+    private readonly onLyrics: (cmd: LyricsCommand) => void
   ) {
     this.dmx = new DmxOutput(onError)
     this.spotify = new SpotifyClient(store)
@@ -131,6 +133,13 @@ export class Integrations {
         if (enabled && !this.dmx.enabled) throw new Error('DMX is turned off (Settings → Lighting)')
         if (enabled && !music.fixtureIds.length) throw new Error('Music lights: choose lights in 💡 Lights → Music first')
         this.store.updateSettings({ integrations: { ...current, music: { ...music, enabled, ...(action.style ? { style: action.style } : {}) } } })
+        return
+      }
+      case 'lyrics': {
+        const cmd = lyricsCommand(action)
+        if (!cmd) throw new Error('Lyrics: choose a song for this action')
+        if (cmd.type === 'lyricsLoad' && !this.store.songs.some((s) => s.id === cmd.songId)) throw new Error('Lyrics: that song was deleted')
+        this.onLyrics(cmd)
         return
       }
       case 'scene': {

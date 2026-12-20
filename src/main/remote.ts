@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { networkInterfaces } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { type AppState, type ClientMessage, type PlaybackState, type RemoteCommand, type ServerMessage, cueLabel } from '@shared/types'
+import { type AppState, type ClientMessage, type LyricsCommand, type LyricsLive, type PlaybackState, type RemoteCommand, type ServerMessage, cueLabel } from '@shared/types'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +31,8 @@ export interface RemoteHooks {
   /** State for remote clients, with secrets removed. */
   getState: () => AppState
   getPlayback: () => PlaybackState
+  /** What's on the lyric wall now. */
+  getLyrics: () => LyricsLive | null
   command: (cmd: RemoteCommand) => void
   setMasterVolume: (volume: number) => void
   setBoardVolume: (boardId: string, volume: number) => void
@@ -47,7 +49,9 @@ export interface RemoteHooks {
  *   GET|POST /api/go          cue list: fire the standby cue of the active list
  *   GET|POST /api/cue/next    move standby down one (skip a cue)
  *   GET|POST /api/cue/previous move standby up one
- *   GET  /api/state           boards, tiles and the active cue list as JSON
+ *   GET|POST /api/lyrics/next      lyric wall: next line (previous, blank, stop the same way)
+ *   GET|POST /api/lyrics/song/:id  put a song up, dark before its first line; ?line=n shows line n
+ *   GET  /api/state           boards, tiles, the active cue list, songs and the lyric wall as JSON
  *
  * Everything except the page itself needs the password: as ?key= on the URL
  * or the X-Control-Key header. WebSocket clients with a wrong key are closed
@@ -122,6 +126,7 @@ export class RemoteServer {
   private onSocket(ws: WebSocket): void {
     ws.send(JSON.stringify({ type: 'state', state: this.hooks.getState() } satisfies ServerMessage))
     ws.send(JSON.stringify({ type: 'playback', playback: this.hooks.getPlayback() } satisfies ServerMessage))
+    ws.send(JSON.stringify({ type: 'lyrics', live: this.hooks.getLyrics() } satisfies ServerMessage))
     ws.on('message', (raw) => {
       let msg: ClientMessage
       try {
@@ -152,6 +157,11 @@ export class RemoteServer {
         case 'cueStep':
           if (msg.delta === 1 || msg.delta === -1) this.hooks.command({ type: 'cueStep', delta: msg.delta })
           break
+        case 'lyrics': {
+          const cmd = checkLyrics(msg.cmd)
+          if (cmd) this.hooks.command({ type: 'lyrics', cmd })
+          break
+        }
         case 'setMasterVolume':
           this.hooks.setMasterVolume(clamp01(msg.volume))
           break
@@ -212,14 +222,36 @@ export class RemoteServer {
       this.hooks.command({ type: 'cueStep', delta: path === '/api/cue/next' ? 1 : -1 })
       return json(200, { ok: true })
     }
+    const lyric = path.match(/^\/api\/lyrics\/(next|previous|blank|stop)$/)
+    if (lyric) {
+      const op = lyric[1]
+      const cmd: LyricsCommand =
+        op === 'next' || op === 'previous' ? { type: 'lyricsStep', delta: op === 'next' ? 1 : -1 } : op === 'blank' ? { type: 'lyricsBlank' } : { type: 'lyricsStop' }
+      this.hooks.command({ type: 'lyrics', cmd })
+      return json(200, { ok: true })
+    }
+    const song = path.match(/^\/api\/lyrics\/song\/([^/]+)$/)
+    if (song) {
+      const found = this.hooks.getState().songs.find((s) => s.id === song[1])
+      if (!found) return json(404, { error: 'unknown song' })
+      const line = Number(url.searchParams.get('line'))
+      const index = Number.isInteger(line) && line >= 1 ? Math.min(line, found.lines.length) - 1 : -1
+      this.hooks.command({ type: 'lyrics', cmd: { type: 'lyricsLoad', songId: found.id, index } })
+      return json(200, { ok: true })
+    }
     if (path === '/api/state') {
-      const { boards, tiles, cueLists, activeCueListId } = this.hooks.getState()
+      const { boards, tiles, cueLists, activeCueListId, songs } = this.hooks.getState()
+      const live = this.hooks.getLyrics()
       const list = cueLists.find((l) => l.id === activeCueListId)
       return json(200, {
         boards: boards.map((b) => ({ id: b.id, label: b.label, tileIds: b.tileIds })),
         tiles: Object.values(tiles).map((t) => ({ id: t.id, title: t.title, path: t.path })),
         cueList: list
           ? { id: list.id, name: list.name, standby: list.standby, cues: list.cues.map((c) => ({ id: c.id, label: cueLabel(c, tiles) })) }
+          : null,
+        songs: songs.map((s) => ({ id: s.id, title: s.title, lines: s.lines.length })),
+        lyrics: live
+          ? { songId: live.songId, line: live.index + 1, blank: live.blank, text: songs.find((s) => s.id === live.songId)?.lines[live.index] ?? '' }
           : null
       })
     }
@@ -235,6 +267,24 @@ export class RemoteServer {
     res.writeHead(200, { 'Content-Type': TYPES[extname(full).toLowerCase()] ?? 'application/octet-stream' })
     createReadStream(full).pipe(res)
   }
+}
+
+/** A lyrics command from a tablet, checked field by field. */
+function checkLyrics(raw: unknown): LyricsCommand | null {
+  if (!raw || typeof raw !== 'object') return null
+  const c = raw as Record<string, unknown>
+  switch (c.type) {
+    case 'lyricsLoad':
+      if (typeof c.songId !== 'string') return null
+      return { type: 'lyricsLoad', songId: c.songId, ...(Number.isInteger(c.index) ? { index: c.index as number } : {}) }
+    case 'lyricsStep':
+      return c.delta === 1 || c.delta === -1 ? { type: 'lyricsStep', delta: c.delta } : null
+    case 'lyricsBlank':
+      return { type: 'lyricsBlank', ...(typeof c.blank === 'boolean' ? { blank: c.blank } : {}) }
+    case 'lyricsStop':
+      return { type: 'lyricsStop' }
+  }
+  return null
 }
 
 function clamp01(v: unknown): number {

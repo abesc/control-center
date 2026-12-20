@@ -160,8 +160,45 @@ export interface MusicAction {
   style: MusicStyle | null
 }
 
+export type LyricsOp = 'load' | 'next' | 'previous' | 'blank' | 'stop'
+
+export const LYRICS_OP_LABELS: Record<LyricsOp, string> = {
+  load: 'Put a song up',
+  next: 'Next line',
+  previous: 'Previous line',
+  blank: 'Blank the wall',
+  stop: 'Take the song down'
+}
+
+/**
+ * Lyrics on the pixel walls. 'load' puts songId up, dark before its first line
+ * unless line (1-based) is set. Runs in the desktop window, where the pixel engine is.
+ */
+export interface LyricsAction {
+  type: 'lyrics'
+  op: LyricsOp
+  songId: string | null
+  line: number | null
+}
+
+/** The engine command a lyrics action stands for; null when it names no song. */
+export function lyricsCommand(action: LyricsAction): LyricsCommand | null {
+  switch (action.op) {
+    case 'load':
+      return action.songId ? { type: 'lyricsLoad', songId: action.songId, index: action.line ? action.line - 1 : -1 } : null
+    case 'next':
+      return { type: 'lyricsStep', delta: 1 }
+    case 'previous':
+      return { type: 'lyricsStep', delta: -1 }
+    case 'blank':
+      return { type: 'lyricsBlank', blank: true }
+    case 'stop':
+      return { type: 'lyricsStop' }
+  }
+}
+
 /** Actions that run in the main process and talk to hardware or services. */
-export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction
+export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction | LyricsAction
 
 /** A saved lighting setup: a named list of actions, recalled together. */
 export interface Scene {
@@ -235,7 +272,8 @@ export const ACTION_LABELS: Record<DeviceAction['type'], string> = {
   wled: 'WLED',
   outlet: 'Smart outlet',
   spotify: 'Spotify',
-  music: 'Music lights'
+  music: 'Music lights',
+  lyrics: 'Lyrics'
 }
 
 export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
@@ -244,7 +282,8 @@ export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
   wled: '🌈',
   outlet: '🔌',
   spotify: '🟢',
-  music: '🎵'
+  music: '🎵',
+  lyrics: '🎤'
 }
 
 /**
@@ -514,6 +553,9 @@ export type PixelCommand =
   /** Dark while keeping the place; toggles without a value. */
   | { type: 'lyricsBlank'; blank?: boolean }
   | { type: 'lyricsStop' }
+
+/** The lyrics part of PixelCommand: what the remote, Companion, MIDI and actions may send. */
+export type LyricsCommand = Extract<PixelCommand, { type: 'lyricsLoad' | 'lyricsStep' | 'lyricsBlank' | 'lyricsStop' }>
 
 export type OutletKind = 'shelly-gen1' | 'shelly-gen2' | 'tasmota' | 'kasa' | 'sonoff-diy'
 
@@ -818,11 +860,15 @@ export type RemoteCommand =
   | { type: 'go' }
   | { type: 'cueStandby'; index: number }
   | { type: 'cueStep'; delta: number }
+  /** Lyrics on the pixel walls; main hands these to the desktop window's pixel engine. */
+  | { type: 'lyrics'; cmd: LyricsCommand }
 
 /** WebSocket messages, server to client. */
 export type ServerMessage =
   | { type: 'state'; state: AppState }
   | { type: 'playback'; playback: PlaybackState }
+  /** What's on the lyric wall now (null: nothing). */
+  | { type: 'lyrics'; live: LyricsLive | null }
 
 /** WebSocket messages, client to server. */
 export type ClientMessage =
@@ -882,6 +928,10 @@ export interface MidiSettings {
   /** Cue list: fire the standby cue, and step standby back one. */
   go: MidiBinding | null
   cuePrevious: MidiBinding | null
+  /** Lyrics on the wall: next line, previous line, blank (toggles). */
+  lyricsNext?: MidiBinding | null
+  lyricsPrevious?: MidiBinding | null
+  lyricsBlank?: MidiBinding | null
   /** Faders or knobs (CC) for volumes. */
   masterVolume: MidiBinding | null
   cueVolume: MidiBinding | null

@@ -3,11 +3,12 @@ import { BoardGrid } from '@/components/BoardGrid'
 import { NowPlaying } from '@/components/NowPlaying'
 import { VolumeSlider } from '@/components/VolumeSlider'
 import { useRemote } from '@/lib/useRemote'
-import { cueLabel } from '@shared/types'
+import { type AppState, type ClientMessage, type LyricsCommand, type LyricsLive, cueLabel } from '@shared/types'
 
 /** Tablet remote: pick a board, fire tiles, stop all, set volumes. Plays no audio itself. */
 export function RemoteApp() {
-  const { state, playback, status, send, login } = useRemote()
+  const { state, playback, lyrics, status, send, login } = useRemote()
+  const [showLyrics, setShowLyrics] = useRemembered('cc-remote-lyrics')
   const [activeId, setActiveId] = useState<string | null>(null)
   // Zoom is per tablet: a minimum tile width, remembered on this device.
   const [tilePx, setTilePx] = useState(() => {
@@ -77,6 +78,16 @@ export function RemoteApp() {
           <div className="ml-auto flex items-center gap-1" role="group" aria-label="Tile size">
             <button onClick={() => zoom(-1)} className="h-8 w-8 rounded-md bg-slate-800 text-lg" aria-label="Smaller tiles">−</button>
             <button onClick={() => zoom(1)} className="h-8 w-8 rounded-md bg-slate-800 text-lg" aria-label="Bigger tiles">+</button>
+            {state.songs.length > 0 && (
+              <button
+                onClick={() => setShowLyrics(!showLyrics)}
+                className={`ml-1 h-8 rounded-md px-2 text-sm ${showLyrics || lyrics ? 'bg-sky-700 text-white' : 'bg-slate-800'}`}
+                aria-pressed={showLyrics || !!lyrics}
+                title="Lyrics on the wall"
+              >
+                🎤 Lyrics
+              </button>
+            )}
           </div>
         </div>
         {cueList && cueList.cues.length > 0 && (
@@ -99,6 +110,7 @@ export function RemoteApp() {
             </button>
           </div>
         )}
+        {state.songs.length > 0 && (showLyrics || lyrics) && <LyricsBar state={state} live={lyrics} send={send} />}
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto p-4">
         {board ? (
@@ -125,6 +137,73 @@ export function RemoteApp() {
         onPauseResume={(tileId) => send({ type: 'pauseResume', tileId })}
         onStop={(tileId) => send({ type: 'stopTile', tileId })}
       />
+    </div>
+  )
+}
+
+/** A flag remembered on this tablet. */
+function useRemembered(key: string): [boolean, (v: boolean) => void] {
+  const [value, setValue] = useState(() => {
+    try {
+      return localStorage.getItem(key) === '1'
+    } catch {
+      return false
+    }
+  })
+  const set = (v: boolean): void => {
+    setValue(v)
+    try {
+      localStorage.setItem(key, v ? '1' : '0')
+    } catch {
+      /* private mode */
+    }
+  }
+  return [value, set]
+}
+
+/** Lyrics on the wall from the tablet: pick a song, then step through it. */
+function LyricsBar({ state, live, send }: { state: AppState; live: LyricsLive | null; send: (msg: ClientMessage) => void }) {
+  const lyric = (cmd: LyricsCommand): void => send({ type: 'lyrics', cmd })
+  const song = live ? state.songs.find((s) => s.id === live.songId) : undefined
+  const line = (i: number): string | null => (!song ? null : i < 0 ? 'Start (dark)' : i >= song.lines.length ? 'End (dark)' : song.lines[i] || '(dark)')
+  const now = live ? (live.blank ? `Blank · ${line(live.index)}` : line(live.index)) : 'Nothing on the wall'
+  const next = live ? line(live.index + 1) : null
+  return (
+    <div className="flex items-stretch gap-2 border-t border-slate-800 pt-2">
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+        <select
+          value={live?.songId ?? ''}
+          onChange={(e) => e.target.value && lyric({ type: 'lyricsLoad', songId: e.target.value })}
+          className="max-w-full truncate rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs"
+          aria-label="Song"
+          dir="auto"
+        >
+          {!live && <option value="">Put a song up…</option>}
+          {state.songs.map((s) => <option key={s.id} value={s.id}>{s.title || 'Untitled'}</option>)}
+        </select>
+        <span className={`truncate font-medium ${live?.blank ? 'text-amber-300' : ''}`} dir="auto">{now}</span>
+        {next !== null && <span className="truncate text-xs text-slate-500" dir="auto">Next: {next}</span>}
+      </div>
+      {live && (
+        <button onPointerDown={() => lyric({ type: 'lyricsStop' })} className="w-11 shrink-0 rounded-lg bg-slate-800 text-sm" aria-label="Take the song down">✕</button>
+      )}
+      <button onPointerDown={() => lyric({ type: 'lyricsStep', delta: -1 })} disabled={!live} className="w-11 shrink-0 rounded-lg bg-slate-800 text-lg disabled:opacity-40" aria-label="Previous line">◀</button>
+      <button
+        onPointerDown={() => lyric({ type: 'lyricsBlank' })}
+        disabled={!live}
+        className={`w-16 shrink-0 rounded-lg text-sm font-semibold disabled:opacity-40 ${live?.blank ? 'bg-amber-500 text-black' : 'bg-slate-800'}`}
+        aria-pressed={!!live?.blank}
+      >
+        Blank
+      </button>
+      <button
+        onPointerDown={() => lyric({ type: 'lyricsStep', delta: 1 })}
+        disabled={!live}
+        className="w-28 shrink-0 rounded-lg bg-emerald-600 py-3 text-xl font-black text-white disabled:bg-slate-800 disabled:text-slate-500"
+        aria-label="Next line"
+      >
+        NEXT ▶
+      </button>
     </div>
   )
 }

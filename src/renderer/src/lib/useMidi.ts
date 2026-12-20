@@ -10,6 +10,9 @@ export type MidiLearnTarget =
   | { kind: 'fadeAll' }
   | { kind: 'go' }
   | { kind: 'cuePrevious' }
+  | { kind: 'lyricsNext' }
+  | { kind: 'lyricsPrevious' }
+  | { kind: 'lyricsBlank' }
   | { kind: 'appVolume'; id: string }
   | { kind: 'appMute'; id: string }
   | { kind: 'masterVolume' }
@@ -145,6 +148,10 @@ export function useMidi({ api, state, playback, trigger, stopAll, cueCommand, on
       if (m.fadeAll && sameMidiControl(m.fadeAll, binding)) return stop(false)
       if (m.go && sameMidiControl(m.go, binding)) return cue('go')
       if (m.cuePrevious && sameMidiControl(m.cuePrevious, binding)) return cue('previous')
+      // Lyrics go through main to the pixel engine, like the remote's.
+      if (m.lyricsNext && sameMidiControl(m.lyricsNext, binding)) return a.sendCommand({ type: 'lyrics', cmd: { type: 'lyricsStep', delta: 1 } })
+      if (m.lyricsPrevious && sameMidiControl(m.lyricsPrevious, binding)) return a.sendCommand({ type: 'lyrics', cmd: { type: 'lyricsStep', delta: -1 } })
+      if (m.lyricsBlank && sameMidiControl(m.lyricsBlank, binding)) return a.sendCommand({ type: 'lyrics', cmd: { type: 'lyricsBlank' } })
       for (const tile of Object.values(st.tiles)) {
         if (tile.midi && sameMidiControl(tile.midi, binding)) fire(tile.id)
       }

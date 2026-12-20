@@ -3,7 +3,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, Song, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, LyricsCommand, PixelLive, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, Song, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
@@ -49,7 +49,15 @@ const integrations = new Integrations(store, reportError, (status) => {
   win?.webContents.send('pixels:status', status)
   pixelWin?.webContents.send('pixels:status', status)
   lightsWin?.webContents.send('pixels:status', status)
-})
+}, lyrics)
+
+/** What the pixel engine last reported as live, for the remote. */
+let pixelLive: PixelLive = { test: null, lyrics: null }
+
+/** Lyrics run in the desktop window's pixel engine, like the Lights window's commands. */
+function lyrics(cmd: LyricsCommand): void {
+  win?.webContents.send('pixels:control', { type: 'command', cmd })
+}
 
 /** The state remote clients see: the same, minus the password. */
 function remoteState(): AppState {
@@ -64,6 +72,7 @@ const remote = new RemoteServer({
   getPassword: () => store.settings.remote.password,
   getState: remoteState,
   getPlayback: () => playback,
+  getLyrics: () => pixelLive.lyrics,
   command: (cmd) => sendCommand(cmd),
   setMasterVolume: (volume) => store.updateSettings({ masterVolume: volume }),
   setBoardVolume: (boardId, volume) => store.updateBoard(boardId, { volume })
@@ -71,7 +80,8 @@ const remote = new RemoteServer({
 
 function sendCommand(cmd: RemoteCommand): void {
   // Audio plays in the desktop window, so remote commands are forwarded there.
-  win?.webContents.send('remote:command', cmd)
+  if (cmd.type === 'lyrics') lyrics(cmd.cmd)
+  else win?.webContents.send('remote:command', cmd)
 }
 
 store.onChange(() => {
@@ -346,7 +356,12 @@ function registerIpc(): void {
   })
   // The popped-out Lights window drives the pixel engine, which lives in the desktop window.
   ipcMain.on('pixels:control', (_e, msg: unknown) => win?.webContents.send('pixels:control', msg))
-  ipcMain.on('pixels:live', (_e, live: unknown) => lightsWin?.webContents.send('pixels:live', live))
+  ipcMain.on('pixels:live', (_e, live: PixelLive) => {
+    lightsWin?.webContents.send('pixels:live', live)
+    const was = pixelLive.lyrics
+    pixelLive = live
+    if (JSON.stringify(was) !== JSON.stringify(live.lyrics)) remote.broadcast({ type: 'lyrics', live: live.lyrics })
+  })
   ipcMain.handle('lights:popout', () => openLightsWindow())
   ipcMain.handle('lights:dock', () => {
     lightsWin?.close()

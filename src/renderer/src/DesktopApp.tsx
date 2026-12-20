@@ -22,6 +22,7 @@ import { TOURS, type TourName } from '@/lib/tour'
 import { useHeaderFit } from '@/lib/useHeaderFit'
 import { useDesktop } from '@/lib/useDesktop'
 import { usePixelEngine } from '@/lib/pixels/usePixels'
+import { SongsContext } from '@/components/ActionEditor'
 import { shortMidi, useMidi } from '@/lib/useMidi'
 
 const MIN_COLUMNS = 2
@@ -402,6 +403,7 @@ export function DesktopApp() {
   )
 
   return (
+    <SongsContext.Provider value={state.songs}>
     <div className="flex h-full flex-col">
       {/* One row that never wraps. As the window narrows, useHeaderFit gives things up in order; Master, Fade All and Stop All stay. */}
       <header ref={headerRef} className="group/bar flex h-12 shrink-0 flex-nowrap items-center gap-4 border-b border-slate-800 bg-slate-950 px-4 data-[fit~=compact]:gap-2">
@@ -821,6 +823,7 @@ export function DesktopApp() {
         />
       )}
     </div>
+    </SongsContext.Provider>
   )
 }
 

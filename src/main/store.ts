@@ -252,6 +252,10 @@ export class Store {
     return n
   }
 
+  get songs(): Song[] {
+    return this.data.songs
+  }
+
   get scenes(): Scene[] {
     return this.data.scenes
   }
