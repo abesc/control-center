@@ -3,8 +3,9 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, PixelCommand, PixelLive, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, ServerMessage, Song, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
+import { FreeShowFollower } from './integrations/freeshow'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
 import { downloadFreesound, searchFreesound, soundCredit, soundFileName } from './freesound'
@@ -13,6 +14,7 @@ import { extractProfile, listSounds, PROFILE_FORMAT, type ProfileManifest, type 
 import { RemoteServer } from './remote'
 import { type Layout, Store, storeFile } from './store'
 import { Updates } from './updates'
+import { WindowPlaces } from './windowPlaces'
 
 // CC_USER_DATA points the app at a separate settings folder (testing, or a second profile).
 if (process.env.CC_USER_DATA) app.setPath('userData', process.env.CC_USER_DATA)
@@ -29,9 +31,16 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 
 const imagesDir = join(app.getPath('userData'), 'images')
 const store = new Store(storeFile(app.getPath('userData')))
+const places = WindowPlaces.in(app.getPath('userData'))
 const library = new Library(store)
+// Coming back to the app (say from the Finder, after deleting sounds): make sure every tile's file is still there.
+app.on('browser-window-focus', () => library.recheck())
 let playback: PlaybackState = {}
 let win: BrowserWindow | null = null
+/** The pixel preview popped out into its own window, e.g. for a second screen. */
+let pixelWin: BrowserWindow | null = null
+/** The whole Lights panel (faders and pixels) popped out into its own window. */
+let lightsWin: BrowserWindow | null = null
 const updates = new Updates((s) => win?.webContents.send('update', s))
 
 function reportError(msg: string): void {
@@ -39,12 +48,40 @@ function reportError(msg: string): void {
   win?.webContents.send('error', msg)
 }
 
-const integrations = new Integrations(store, reportError)
+const integrations = new Integrations(store, reportError, (status) => {
+  win?.webContents.send('pixels:status', status)
+  pixelWin?.webContents.send('pixels:status', status)
+  lightsWin?.webContents.send('pixels:status', status)
+}, { command: pixelCommand, live: () => pixelLive })
 
-/** The state remote clients see: the same, minus the password. */
+/** What the pixel engine last reported as live, for the remote and scene capture. */
+let pixelLive: PixelLive = { test: null, lyrics: null, effects: [], wall: null }
+
+/** What tablets get about the wall: a countdown as time left, since their clocks may differ. */
+function wallMessage(): Extract<ServerMessage, { type: 'wall' }> {
+  const w = pixelLive.wall
+  return w?.kind === 'countdown' ? { type: 'wall', live: w, leftMs: w.endsAt !== null ? Math.max(0, w.endsAt - Date.now()) : w.leftMs } : { type: 'wall', live: w }
+}
+
+/** Lyrics and effects run in the desktop window's pixel engine, like the Lights window's commands. */
+function pixelCommand(cmd: PixelCommand): void {
+  win?.webContents.send('pixels:control', { type: 'command', cmd })
+}
+
+/** Following FreeShow: its live slide goes to the desktop window's pixel engine. */
+const freeshow = new FreeShowFollower(
+  (text) => pixelCommand({ type: 'freeshowText', text }),
+  (status) => {
+    win?.webContents.send('freeshow:status', status)
+    lightsWin?.webContents.send('freeshow:status', status)
+  }
+)
+
+/** The state remote clients see: the same, minus the passwords. */
 function remoteState(): AppState {
   const state = store.snapshot(remote.urls())
-  return { ...state, settings: { ...state.settings, remote: { ...state.settings.remote, password: '' } } }
+  const ints = { ...state.settings.integrations, freeshow: { ...state.settings.integrations.freeshow, key: '' } }
+  return { ...state, settings: { ...state.settings, remote: { ...state.settings.remote, password: '' }, integrations: ints } }
 }
 
 const remote = new RemoteServer({
@@ -54,6 +91,8 @@ const remote = new RemoteServer({
   getPassword: () => store.settings.remote.password,
   getState: remoteState,
   getPlayback: () => playback,
+  getLyrics: () => pixelLive.lyrics,
+  getWall: wallMessage,
   command: (cmd) => sendCommand(cmd),
   setMasterVolume: (volume) => store.updateSettings({ masterVolume: volume }),
   setBoardVolume: (boardId, volume) => store.updateBoard(boardId, { volume })
@@ -61,13 +100,26 @@ const remote = new RemoteServer({
 
 function sendCommand(cmd: RemoteCommand): void {
   // Audio plays in the desktop window, so remote commands are forwarded there.
-  win?.webContents.send('remote:command', cmd)
+  if (cmd.type === 'lyrics' || cmd.type === 'wall') pixelCommand(cmd.cmd)
+  else if (cmd.type === 'score') {
+    try {
+      integrations.score(cmd.team, cmd.delta, cmd.set)
+    } catch (err) {
+      reportError(errorText(err))
+    }
+  }
+  else win?.webContents.send('remote:command', cmd)
 }
 
 store.onChange(() => {
-  win?.webContents.send('state', store.snapshot(remote.urls()))
+  const state = store.snapshot(remote.urls())
+  win?.webContents.send('state', state)
+  // The popped-out Lights and preview windows show settings too (devices, wall, lyrics look).
+  lightsWin?.webContents.send('state', state)
+  pixelWin?.webContents.send('state', state)
   remote.broadcast({ type: 'state', state: remoteState() })
   integrations.applySettings(store.settings)
+  freeshow.apply(store.settings.integrations.freeshow)
 })
 
 async function applyRemoteSettings(): Promise<void> {
@@ -97,9 +149,69 @@ function createWindow(): void {
       backgroundThrottling: false
     }
   })
-  win.on('closed', () => (win = null))
+  // Closing the main window quits, so the extra windows it takes along should reopen next time.
+  win.on('close', () => (places.quitting = true))
+  // Bring back the windows that were popped out when the app last quit.
+  win.webContents.once('did-finish-load', () => {
+    // A reloaded window starts with an empty pixel engine: give it FreeShow's slide again.
+    const fs = freeshow.getStatus()
+    if (fs.enabled && fs.text) pixelCommand({ type: 'freeshowText', text: fs.text })
+    if (places.wasOpen('lights')) openLightsWindow()
+    if (places.wasOpen('pixels')) openPixelWindow()
+  })
+  win.on('closed', () => {
+    win = null
+    pixelWin?.close()
+    lightsWin?.close()
+  })
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+function openLightsWindow(): void {
+  if (lightsWin) return lightsWin.focus()
+  lightsWin = new BrowserWindow({
+    width: 1200,
+    height: 560,
+    ...places.bounds('lights'),
+    minWidth: 640,
+    minHeight: 300,
+    backgroundColor: store.settings.theme.background,
+    title: 'Control Center Lights',
+    autoHideMenuBar: true,
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: false, backgroundThrottling: false }
+  })
+  lightsWin.on('closed', () => {
+    lightsWin = null
+    win?.webContents.send('lights:popout', false)
+  })
+  places.track('lights', lightsWin)
+  win?.webContents.send('lights:popout', true)
+  if (process.env.ELECTRON_RENDERER_URL) void lightsWin.loadURL(`${process.env.ELECTRON_RENDERER_URL}/lights.html`)
+  else void lightsWin.loadFile(join(__dirname, '../renderer/lights.html'))
+}
+
+function openPixelWindow(): void {
+  if (pixelWin) return pixelWin.focus()
+  pixelWin = new BrowserWindow({
+    width: 1000,
+    height: 420,
+    ...places.bounds('pixels'),
+    minWidth: 320,
+    minHeight: 160,
+    backgroundColor: '#000000',
+    title: 'Control Center Pixels',
+    autoHideMenuBar: true,
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: false, backgroundThrottling: false }
+  })
+  pixelWin.on('closed', () => {
+    pixelWin = null
+    win?.webContents.send('pixels:popout', false)
+  })
+  places.track('pixels', pixelWin)
+  win?.webContents.send('pixels:popout', true)
+  if (process.env.ELECTRON_RENDERER_URL) void pixelWin.loadURL(`${process.env.ELECTRON_RENDERER_URL}/pixels.html`)
+  else void pixelWin.loadFile(join(__dirname, '../renderer/pixels.html'))
 }
 
 // ---- media protocol: cc-media://library/<path> and cc-media://images/<name> ---
@@ -265,6 +377,37 @@ function registerIpc(): void {
 
   // Device actions from a timed cue in a playing track.
   ipcMain.handle('actions:run', (_e, actions: DeviceAction[]) => void integrations.run(actions))
+  ipcMain.on('pixels:frame', (_e, frames: Record<string, Uint8Array>) => {
+    integrations.pixels.frame(frames)
+    pixelWin?.webContents.send('pixels:frames', frames)
+    lightsWin?.webContents.send('pixels:frames', frames)
+  })
+  ipcMain.on('pixels:release', (_e, ids: string[]) => {
+    integrations.pixels.release(ids)
+    // An empty frame tells the popout that device stopped.
+    const stopped = Object.fromEntries(ids.map((id) => [id, new Uint8Array(0)]))
+    pixelWin?.webContents.send('pixels:frames', stopped)
+    lightsWin?.webContents.send('pixels:frames', stopped)
+  })
+  // The popped-out Lights window drives the pixel engine, which lives in the desktop window.
+  ipcMain.on('pixels:control', (_e, msg: unknown) => win?.webContents.send('pixels:control', msg))
+  ipcMain.on('pixels:live', (_e, live: PixelLive) => {
+    lightsWin?.webContents.send('pixels:live', live)
+    const was = pixelLive
+    pixelLive = live
+    if (JSON.stringify(was.lyrics) !== JSON.stringify(live.lyrics)) remote.broadcast({ type: 'lyrics', live: live.lyrics })
+    if (JSON.stringify(was.wall) !== JSON.stringify(live.wall)) remote.broadcast(wallMessage())
+  })
+  ipcMain.handle('lights:popout', () => openLightsWindow())
+  ipcMain.handle('lights:dock', () => {
+    lightsWin?.close()
+    win?.webContents.send('lights:dock')
+  })
+  // Stop All / Fade All keys pressed in another window.
+  ipcMain.on('command:send', (_e, cmd: RemoteCommand) => sendCommand(cmd))
+  ipcMain.handle('pixels:status', () => integrations.pixels.snapshot())
+  ipcMain.handle('freeshow:status', () => freeshow.getStatus())
+  ipcMain.handle('pixels:popout', () => openPixelWindow())
   ipcMain.on('soundsync:frame', (_e, frame: SoundFrame) => integrations.sendSoundFrame(frame))
 
   // ---- scenes ----
@@ -272,6 +415,9 @@ function registerIpc(): void {
   ipcMain.handle('scene:update', (_e, id: string, patch: Partial<Omit<Scene, 'id'>>) => store.updateScene(id, patch))
   ipcMain.handle('scene:delete', (_e, id: string) => store.deleteScene(id))
   ipcMain.handle('scene:capture', () => integrations.capture())
+  ipcMain.handle('song:create', (_e, title: string) => store.createSong(title))
+  ipcMain.handle('song:update', (_e, id: string, patch: Partial<Omit<Song, 'id'>>) => store.updateSong(id, patch))
+  ipcMain.handle('song:delete', (_e, id: string) => store.deleteSong(id))
 
   // ---- live DMX faders ----
   ipcMain.handle('dmx:values', () => ({ base: integrations.dmx.current(), out: integrations.dmx.output() }))
@@ -621,6 +767,7 @@ app.whenReady().then(async () => {
   registerIpc()
   createWindow()
   integrations.applySettings(store.settings)
+  freeshow.apply(store.settings.integrations.freeshow)
   await library.start(store.settings.libraryPath)
   await applyRemoteSettings()
   store.updateSettings({}) // publish remote URLs once the server is up
@@ -634,6 +781,8 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit())
 
 app.on('before-quit', () => {
+  places.quitting = true
+  places.flush()
   store.flush()
   integrations.close()
   void library.stop()

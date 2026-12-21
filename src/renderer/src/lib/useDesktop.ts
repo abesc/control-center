@@ -215,6 +215,7 @@ export function useDesktop() {
 
   return {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
-    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues
+    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues,
+    audio: engine
   }
 }

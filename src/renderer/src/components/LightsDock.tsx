@@ -16,6 +16,13 @@ import {
 } from '@shared/types'
 import type { DesktopApi } from '../../../preload/api'
 import { NumberInput, TextInput } from './Field'
+import { PixelsPanel } from './PixelsPanel'
+import { LyricsPanel } from './LyricsPanel'
+import { EffectsPanel } from './EffectsPanel'
+import { WallPanel } from './WallPanel'
+import type { PixelControl } from '@/lib/pixels/engine'
+
+type LightsView = 'faders' | 'pixels' | 'effects' | 'lyrics' | 'wall'
 
 type Change = { channel: number; value: number }
 
@@ -55,13 +62,34 @@ interface Props {
   state: AppState
   api: DesktopApi
   onClose: () => void
+  pixels: PixelControl
+  /** Shown in its own window (lights.html) rather than docked under the board. */
+  windowed?: boolean
 }
 
 /**
  * Live DMX faders: one strip per light, laid out like a console. Set a look
  * by eye, then save it as a scene.
  */
-export function LightsDock({ state, api, onClose }: Props) {
+export function LightsDock({ state, api, onClose, pixels, windowed = false }: Props) {
+  // DMX faders or the pixel preview; remembered on this computer.
+  const [view, setViewState] = useState<LightsView>(() => {
+    try {
+      const v = localStorage.getItem('cc-lights-view')
+      return v === 'pixels' || v === 'effects' || v === 'lyrics' || v === 'wall' ? v : 'faders'
+    } catch {
+      return 'faders'
+    }
+  })
+  const setView = (v: LightsView): void => {
+    setViewState(v)
+    try {
+      localStorage.setItem('cc-lights-view', v)
+    } catch {
+      /* not remembered */
+    }
+  }
+  const faders = view === 'faders'
   const dmx = state.settings.integrations.dmx
   const fixtures = dmx.fixtures ?? []
   const [setup, setSetup] = useState(fixtures.length === 0)
@@ -171,10 +199,30 @@ export function LightsDock({ state, api, onClose }: Props) {
     })
 
   return (
-    <section className="flex max-h-[48vh] shrink-0 flex-col border-t border-slate-800 bg-slate-950" aria-label="Live lighting faders">
+    <section className={`flex flex-col bg-slate-950 ${windowed ? 'h-full' : 'max-h-[48vh] shrink-0 border-t border-slate-800'}`} aria-label="Lights">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-4 py-2">
-        <h2 className="mr-2 text-sm font-semibold">💡 Lights</h2>
-        {!setup && fixtures.length > 0 && (
+        <div className="mr-2 flex rounded-md bg-slate-900 p-0.5 text-sm" role="tablist" aria-label="Lights view">
+          {(
+            [
+              ['faders', '💡 Faders'],
+              ['pixels', '🟪 Pixels'],
+              ['effects', '✨ Effects'],
+              ['lyrics', '🎤 Lyrics'],
+              ['wall', '🪧 Wall']
+            ] as const
+          ).map(([v, text]) => (
+            <button
+              key={v}
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => setView(v)}
+              className={`rounded px-2.5 py-0.5 font-semibold ${view === v ? 'bg-slate-700 text-slate-100' : 'text-slate-400 hover:text-slate-200'}`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+        {faders && !setup && fixtures.length > 0 && (
           <>
             <div className="flex items-center gap-1" role="group" aria-label="Colors">
               {SWATCHES.map((s) => (
@@ -219,7 +267,7 @@ export function LightsDock({ state, api, onClose }: Props) {
           >
             🛡 Flash-safe{state.settings.integrations.flashSafe.enabled ? ' on' : ''}
           </button>
-          {!setup && fixtures.length > 0 && (
+          {faders && !setup && fixtures.length > 0 && (
             <div className="flex">
               <button
                 onClick={toggleMusic}
@@ -240,7 +288,7 @@ export function LightsDock({ state, api, onClose }: Props) {
               </button>
             </div>
           )}
-          {!setup && fixtures.length > 0 && (
+          {faders && !setup && fixtures.length > 0 && (
             <button
               onClick={() => {
                 if (music.enabled) setMusic({ enabled: false })
@@ -252,25 +300,42 @@ export function LightsDock({ state, api, onClose }: Props) {
               Blackout
             </button>
           )}
+          {faders && (
+            <button
+              onClick={() => setSetup((x) => !x)}
+              className={`rounded-md px-3 py-1 text-xs ${setup ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            >
+              {setup ? 'Done' : 'Set up lights'}
+            </button>
+          )}
           <button
-            onClick={() => setSetup((x) => !x)}
-            className={`rounded-md px-3 py-1 text-xs ${setup ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+            onClick={() => void (windowed ? api.dockLights() : api.openLightsWindow())}
+            className="rounded-md bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700"
+            title={windowed ? 'Put Lights back under the board in the main window' : 'Open Lights in its own window, e.g. on a second screen'}
           >
-            {setup ? 'Done' : 'Set up lights'}
+            {windowed ? '↙ Back to main window' : '⧉ Pop out'}
           </button>
-          <button onClick={onClose} className="rounded px-2 text-slate-400 hover:bg-slate-800" aria-label="Close the faders" title="Close the faders">✕</button>
+          <button onClick={onClose} className="rounded px-2 text-slate-400 hover:bg-slate-800" aria-label="Close Lights" title="Close Lights">✕</button>
         </div>
       </div>
 
-      {!dmx.enabled && (
+      {faders && !dmx.enabled && (
         <p className="mx-4 mt-2 rounded-md bg-amber-950/60 px-3 py-1.5 text-xs text-amber-200">
           DMX output is off, so the lights won’t follow these faders. Turn it on in Settings → Lighting.
         </p>
       )}
 
-      {!setup && musicPanel && fixtures.length > 0 && <MusicPanel music={music} count={musicIds.length} onChange={setMusic} />}
+      {faders && !setup && musicPanel && fixtures.length > 0 && <MusicPanel music={music} count={musicIds.length} onChange={setMusic} />}
 
-      {setup ? (
+      {view === 'lyrics' ? (
+        <LyricsPanel state={state} api={api} engine={pixels} fill={windowed} />
+      ) : view === 'wall' ? (
+        <WallPanel state={state} api={api} engine={pixels} fill={windowed} />
+      ) : view === 'effects' ? (
+        <EffectsPanel state={state} api={api} engine={pixels} fill={windowed} />
+      ) : !faders ? (
+        <PixelsPanel state={state} api={api} engine={pixels} fill={windowed} />
+      ) : setup ? (
         <FixtureSetup api={api} state={state} />
       ) : (
         <div className="flex min-h-0 gap-3 overflow-x-auto overflow-y-hidden px-4 py-3">

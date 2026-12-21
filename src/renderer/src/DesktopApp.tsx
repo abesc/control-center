@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board, Tile } from '@shared/types'
 import type { UpdateStatus } from '../../preload/api'
 import { BoardGrid } from '@/components/BoardGrid'
@@ -21,6 +21,10 @@ import { imageFrom, type IncomingImage } from '@/lib/imageDrop'
 import { TOURS, type TourName } from '@/lib/tour'
 import { useHeaderFit } from '@/lib/useHeaderFit'
 import { useDesktop } from '@/lib/useDesktop'
+import { usePixelEngine } from '@/lib/pixels/usePixels'
+import { LiveEffectContext, SongsContext } from '@/components/ActionEditor'
+import { TrackContext, type TrackControl } from '@/components/LyricsPanel'
+import { useLyricFollow } from '@/lib/useLyricFollow'
 import { shortMidi, useMidi } from '@/lib/useMidi'
 
 const MIN_COLUMNS = 2
@@ -29,8 +33,17 @@ const MAX_COLUMNS = 16
 export function DesktopApp() {
   const {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
-    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues
+    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues, audio
   } = useDesktop()
+  // Draws and streams pixels for WLED devices with a pixel layout; keeps running when the dock is closed.
+  const pixelEngine = usePixelEngine(api, state, audio)
+  // Tap-timed songs follow their tracks; the Lyrics panel times them on the cue output.
+  useLyricFollow(audio, pixelEngine, state?.songs ?? [])
+  const track = useMemo<TrackControl>(
+    () => ({ play: (tileId) => previewFrom(tileId, 0), position: previewPosition, stop: stopPreview }),
+    [previewFrom, previewPosition, stopPreview]
+  )
+  const liveEffect = useCallback(() => pixelEngine.getLive().effects, [pixelEngine])
   const fadeBtn = useRef<HTMLButtonElement>(null)
   const stopBtn = useRef<HTMLButtonElement>(null)
   // Flash the button that just ran, so it's clear the keypress (or pad, or tablet) worked.
@@ -112,7 +125,19 @@ export function DesktopApp() {
       return false
     }
   })
+  // Lights popped out into its own window: the header button brings that window forward instead.
+  const [lightsWindow, setLightsWindow] = useState(false)
+  useEffect(
+    () =>
+      api.onLightsWindow((open) => {
+        setLightsWindow(open)
+        if (open) setLightsOpen(false)
+      }),
+    [api]
+  )
+  useEffect(() => api.onDockLights(() => setLightsOpen(true)), [api])
   const toggleLights = useCallback(() => {
+    if (lightsWindow) return void api.openLightsWindow()
     setLightsOpen((open) => {
       try {
         localStorage.setItem('cc-lights', open ? 'closed' : 'open')
@@ -121,7 +146,7 @@ export function DesktopApp() {
       }
       return !open
     })
-  }, [])
+  }, [api, lightsWindow])
   // Cue list drag mode: tiles drag into the list instead of playing.
   const [cueDrag, setCueDrag] = useState(false)
   const recording = useRef(false)
@@ -387,6 +412,9 @@ export function DesktopApp() {
   )
 
   return (
+    <SongsContext.Provider value={state.songs}>
+    <LiveEffectContext.Provider value={liveEffect}>
+    <TrackContext.Provider value={track}>
     <div className="flex h-full flex-col">
       {/* One row that never wraps. As the window narrows, useHeaderFit gives things up in order; Master, Fade All and Stop All stay. */}
       <header ref={headerRef} className="group/bar flex h-12 shrink-0 flex-nowrap items-center gap-4 border-b border-slate-800 bg-slate-950 px-4 data-[fit~=compact]:gap-2">
@@ -501,10 +529,10 @@ export function DesktopApp() {
           <div data-tour="lights" className="flex items-center gap-2">
             <button
               onClick={toggleLights}
-              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm ${lightsOpen || lightsWindow ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}
               title="Live faders for your DMX lights"
               aria-label="Lights"
-              aria-pressed={lightsOpen}
+              aria-pressed={lightsOpen || lightsWindow}
             >
               💡<span className="group-data-[fit~=labels]/bar:hidden"> Lights</span>
             </button>
@@ -758,7 +786,7 @@ export function DesktopApp() {
         />
       )}
 
-      {lightsOpen && !trimming && !(editing && selected) && <LightsDock state={state} api={api} onClose={toggleLights} />}
+      {lightsOpen && !trimming && !(editing && selected) && <LightsDock state={state} api={api} onClose={toggleLights} pixels={pixelEngine} />}
 
       {board && <NowPlaying tiles={state.tiles} playback={playback} onSeek={seek} onPauseResume={togglePause} onStop={stopTile} />}
 
@@ -787,7 +815,7 @@ export function DesktopApp() {
         <FreesoundDialog state={state} api={api} board={board} onAdded={setSelectedId} onClose={() => setFreesoundOpen(false)} />
       )}
       {scenesOpen && <ScenesDialog state={state} api={api} loadEffects={loadEffects} onClose={() => setScenesOpen(false)} />}
-      {settingsOpen && <SettingsDialog state={state} api={api} midi={midi} initialTab={settingsOpen} update={update} playing={playingCount > 0} touring={!!tour} onClose={() => (tour ? endTour() : setSettingsOpen(false))} />}
+      {settingsOpen && <SettingsDialog state={state} api={api} midi={midi} audio={audio} initialTab={settingsOpen} update={update} playing={playingCount > 0} touring={!!tour} onClose={() => (tour ? endTour() : setSettingsOpen(false))} />}
       {helpOpen && <HelpDialog onTour={startTour} onClose={() => setHelpOpen(false)} />}
       {tour && tourStep && (
         <Tour
@@ -806,6 +834,9 @@ export function DesktopApp() {
         />
       )}
     </div>
+    </TrackContext.Provider>
+    </LiveEffectContext.Provider>
+    </SongsContext.Provider>
   )
 }
 

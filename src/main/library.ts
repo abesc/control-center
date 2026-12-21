@@ -67,6 +67,16 @@ export class Library {
     }
   }
 
+  private lastRecheck = 0
+
+  /** Hide tiles whose files were deleted without the watcher noticing (checked when the app comes to the front). */
+  recheck(): void {
+    const root = this.root
+    if (!root || Date.now() - this.lastRecheck < 2000) return
+    this.lastRecheck = Date.now()
+    this.store.recheckFiles((rel) => existsSync(join(root, rel)))
+  }
+
   async start(root: string | null): Promise<void> {
     await this.stop()
     this.root = root

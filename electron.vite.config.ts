@@ -21,7 +21,9 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
-          remote: resolve(__dirname, 'src/renderer/remote.html')
+          remote: resolve(__dirname, 'src/renderer/remote.html'),
+          pixels: resolve(__dirname, 'src/renderer/pixels.html'),
+          lights: resolve(__dirname, 'src/renderer/lights.html')
         }
       }
     }

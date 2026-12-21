@@ -10,6 +10,7 @@ import {
   type IntegrationSettings,
   type CueList,
   type Scene,
+  type Song,
   type Tile,
   DEFAULT_BOARD,
   DEFAULT_SETTINGS,
@@ -24,6 +25,7 @@ interface PersistedData {
   boards: Record<string, BoardSettings>
   scenes: Scene[]
   cueLists: CueList[]
+  songs: Song[]
   activeCueListId: string | null
   /** Never sent to the renderer or the remote. */
   secrets: Secrets
@@ -53,6 +55,10 @@ function mergeIntegrations(base: IntegrationSettings, patch?: Partial<Integratio
     soundSync: { ...base.soundSync, ...patch?.soundSync },
     music: { ...base.music, ...patch?.music },
     flashSafe: { ...base.flashSafe, ...patch?.flashSafe },
+    pixels: { ...base.pixels, ...patch?.pixels },
+    lyrics: { ...base.lyrics, ...patch?.lyrics },
+    wall: { ...base.wall, ...patch?.wall },
+    freeshow: { ...base.freeshow, ...patch?.freeshow },
     spotify: { ...base.spotify, ...patch?.spotify }
   }
 }
@@ -82,12 +88,13 @@ export function mergeSettings(base: AppSettings, raw?: Partial<AppSettings>): Ap
   }
 }
 
-/** Tiles, boards, scenes and cue lists: everything about the board layout except settings. */
+/** Tiles, boards, scenes, cue lists and songs: everything about the board layout except settings. */
 export interface Layout {
   tiles: Record<string, Tile>
   boards: Record<string, BoardSettings>
   scenes: Scene[]
   cueLists: CueList[]
+  songs: Song[]
 }
 
 export interface FileInfo {
@@ -122,6 +129,7 @@ export class Store {
       boards: {},
       scenes: [],
       cueLists: [],
+      songs: [],
       activeCueListId: null,
       secrets: {}
     }
@@ -136,6 +144,7 @@ export class Store {
         boards: raw.boards ?? {},
         scenes: raw.scenes ?? [],
         cueLists: raw.cueLists ?? [],
+        songs: raw.songs ?? [],
         activeCueListId: raw.activeCueListId ?? null,
         secrets: raw.secrets ?? {}
       }
@@ -195,7 +204,7 @@ export class Store {
   }
 
   exportLayout(): Layout {
-    return { tiles: this.data.tiles, boards: this.data.boards, scenes: this.data.scenes, cueLists: this.data.cueLists }
+    return { tiles: this.data.tiles, boards: this.data.boards, scenes: this.data.scenes, cueLists: this.data.cueLists, songs: this.data.songs }
   }
 
   /** The whole saved state, secrets included, for a local backup before an import. */
@@ -223,6 +232,7 @@ export class Store {
       this.data.boards = parts.layout.boards ?? {}
       this.data.scenes = parts.layout.scenes ?? []
       this.data.cueLists = parts.layout.cueLists ?? []
+      this.data.songs = parts.layout.songs ?? []
       this.data.activeCueListId = this.data.cueLists[0]?.id ?? null
     }
     if (parts.libraryPath) this.data.settings.libraryPath = parts.libraryPath
@@ -244,6 +254,10 @@ export class Store {
     return n
   }
 
+  get songs(): Song[] {
+    return this.data.songs
+  }
+
   get scenes(): Scene[] {
     return this.data.scenes
   }
@@ -263,6 +277,23 @@ export class Store {
 
   deleteScene(id: string): void {
     this.data.scenes = this.data.scenes.filter((sc) => sc.id !== id)
+    this.changed()
+  }
+
+  createSong(title: string): string {
+    const id = randomUUID()
+    this.data.songs.push({ id, title, lines: [], direction: 'auto' })
+    this.changed()
+    return id
+  }
+
+  updateSong(id: string, patch: Partial<Omit<Song, 'id'>>): void {
+    this.data.songs = this.data.songs.map((s) => (s.id === id ? { ...s, ...patch } : s))
+    this.changed()
+  }
+
+  deleteSong(id: string): void {
+    this.data.songs = this.data.songs.filter((s) => s.id !== id)
     this.changed()
   }
 
@@ -440,6 +471,20 @@ export class Store {
     this.changed()
   }
 
+  /**
+   * Mark tiles whose files are gone as missing: a safety net for deletions the
+   * folder watcher didn't report.
+   */
+  recheckFiles(exists: (relPath: string) => boolean): void {
+    let gone = false
+    for (const tile of Object.values(this.data.tiles)) {
+      if (tile.boardId !== undefined || tile.missing || exists(tile.path)) continue
+      tile.missing = true
+      gone = true
+    }
+    if (gone) this.changed()
+  }
+
   /** After a full scan, mark tiles whose files were not found as missing. */
   scanComplete(seenPaths: Set<string>): void {
     for (const tile of Object.values(this.data.tiles)) {
@@ -504,6 +549,7 @@ export class Store {
       spotify: { connected: !!spotify, user: spotify?.user ?? null },
       scenes: this.data.scenes,
       cueLists: this.data.cueLists,
+      songs: this.data.songs,
       activeCueListId: this.data.cueLists.some((l) => l.id === this.data.activeCueListId) ? this.data.activeCueListId : (this.data.cueLists[0]?.id ?? null),
       imageSearch: this.data.secrets.braveKey ? 'brave' : 'wikimedia',
       freesound: !!this.data.secrets.freesoundKey

@@ -160,8 +160,126 @@ export interface MusicAction {
   style: MusicStyle | null
 }
 
+export type LyricsOp = 'load' | 'next' | 'previous' | 'blank' | 'stop'
+
+export const LYRICS_OP_LABELS: Record<LyricsOp, string> = {
+  load: 'Put a song up',
+  next: 'Next line',
+  previous: 'Previous line',
+  blank: 'Blank the wall',
+  stop: 'Take the song down'
+}
+
+/**
+ * Lyrics on the pixel walls. 'load' puts songId up, dark before its first line
+ * unless line (1-based) is set. Runs in the desktop window, where the pixel engine is.
+ */
+export interface LyricsAction {
+  type: 'lyrics'
+  op: LyricsOp
+  songId: string | null
+  line: number | null
+}
+
+/** The engine command a lyrics action stands for; null when it names no song. */
+export function lyricsCommand(action: LyricsAction): LyricsCommand | null {
+  switch (action.op) {
+    case 'load':
+      return action.songId ? { type: 'lyricsLoad', songId: action.songId, index: action.line ? action.line - 1 : -1 } : null
+    case 'next':
+      return { type: 'lyricsStep', delta: 1 }
+    case 'previous':
+      return { type: 'lyricsStep', delta: -1 }
+    case 'blank':
+      return { type: 'lyricsBlank', blank: true }
+    case 'stop':
+      return { type: 'lyricsStop' }
+  }
+}
+
+export type PixelsOp = 'effect' | 'colors' | 'stop' | 'handBack'
+
+export const PIXELS_OP_LABELS: Record<PixelsOp, string> = {
+  effect: 'Run an effect',
+  colors: 'Change the colors only',
+  stop: 'Stop the effect (on its devices)',
+  handBack: 'Hand every device back to WLED'
+}
+
+/**
+ * Pixel effects (lib/pixels/effects.ts), drawn in the desktop window like lyrics.
+ * 'colors' keeps whatever effect is running and gives it effect.colors (one-tap team looks);
+ * with nothing running, it starts effect as given.
+ */
+export interface PixelsAction {
+  type: 'pixels'
+  op: PixelsOp
+  effect: PixelEffect
+}
+
+/** The engine command a pixels action stands for. */
+export function pixelsCommand(action: PixelsAction): PixelCommand {
+  switch (action.op) {
+    case 'effect':
+      return { type: 'effect', effect: action.effect }
+    case 'colors':
+      return { type: 'effectColors', colors: action.effect.colors, fallback: action.effect, deviceIds: action.effect.deviceIds }
+    case 'stop':
+      return { type: 'effect', effect: null, deviceIds: action.effect.deviceIds }
+    case 'handBack':
+      return { type: 'handBack' }
+  }
+}
+
+export type WallOp = 'message' | 'clock' | 'countdown' | 'pause' | 'scoreboard' | 'loop' | 'clear' | 'score'
+
+export const WALL_OP_LABELS: Record<WallOp, string> = {
+  message: 'Show a message',
+  clock: 'Show the clock',
+  countdown: 'Start a countdown',
+  pause: 'Pause / resume the countdown',
+  scoreboard: 'Show the scoreboard',
+  loop: 'Start the walk-in loop',
+  clear: 'Clear the wall',
+  score: 'Change a score'
+}
+
+/**
+ * The wall extras: a message, the clock, a countdown, the scoreboard or the
+ * walk-in loop, over lyrics (the next lyrics step takes the wall back).
+ * 'score' adds delta to team (0-based) without changing what's showing.
+ */
+export interface WallAction {
+  type: 'wall'
+  op: WallOp
+  text: string
+  sec: number
+  team: number
+  delta: number
+}
+
+/** The engine command a wall action stands for; null for 'score', which main handles itself. */
+export function wallCommand(action: WallAction): WallCommand | null {
+  switch (action.op) {
+    case 'message':
+      return { type: 'wallMessage', text: action.text }
+    case 'countdown':
+      return { type: 'wallCountdown', sec: action.sec }
+    case 'pause':
+      return { type: 'wallCountdownPause' }
+    case 'clock':
+    case 'scoreboard':
+    case 'loop':
+      return { type: 'wallShow', kind: action.op }
+    case 'clear':
+      return { type: 'wallClear' }
+    case 'score':
+      return null
+  }
+}
+
 /** Actions that run in the main process and talk to hardware or services. */
-export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction
+export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction | LyricsAction | PixelsAction | WallAction
 
 /** A saved lighting setup: a named list of actions, recalled together. */
 export interface Scene {
@@ -235,7 +353,10 @@ export const ACTION_LABELS: Record<DeviceAction['type'], string> = {
   wled: 'WLED',
   outlet: 'Smart outlet',
   spotify: 'Spotify',
-  music: 'Music lights'
+  music: 'Music lights',
+  lyrics: 'Lyrics',
+  pixels: 'Pixel effect',
+  wall: 'Wall'
 }
 
 export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
@@ -244,7 +365,10 @@ export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
   wled: '🌈',
   outlet: '🔌',
   spotify: '🟢',
-  music: '🎵'
+  music: '🎵',
+  lyrics: '🎤',
+  pixels: '✨',
+  wall: '🪧'
 }
 
 /**
@@ -386,7 +510,380 @@ export interface WledDevice {
   id: string
   name: string
   host: string
+  /** Set when Control Center draws this device's pixels itself and streams them (DDP). */
+  pixels?: PixelLayout
 }
+
+/**
+ * The shape of a WLED device's LEDs, as Control Center draws them. Pixels are sent in logical
+ * order (a strip from its first LED; a matrix left to right, top to bottom) and WLED's own 2D
+ * panel settings handle the wiring, as long as Config → Sync Interfaces → "Respect LED Maps" is on.
+ */
+export interface PixelLayout {
+  kind: 'strip' | 'matrix'
+  /** Strip: number of LEDs. Matrix: columns. */
+  width: number
+  /** Matrix: rows. Ignored for strips. */
+  height: number
+  /** Strips only, for the preview: drawn standing up (first LED at the bottom) or lying across. */
+  upright: boolean
+  /** Upper limit on brightness, 10-100 %, applied to everything sent. */
+  maxBrightness: number
+  /** DDP port; WLED listens on 4048. */
+  port: number
+}
+
+export const DEFAULT_PIXEL_LAYOUT: PixelLayout = { kind: 'strip', width: 120, height: 1, upright: true, maxBrightness: 60, port: 4048 }
+
+export function pixelCount(l: PixelLayout): number {
+  return l.kind === 'strip' ? l.width : l.width * l.height
+}
+
+/** Columns × rows as drawn: an upright strip is one column. */
+export function pixelGrid(l: PixelLayout): { cols: number; rows: number } {
+  if (l.kind === 'matrix') return { cols: l.width, rows: l.height }
+  return l.upright ? { cols: 1, rows: l.width } : { cols: l.width, rows: 1 }
+}
+
+/** What main knows about one pixel device. */
+export interface PixelStatus {
+  /** null until the first check. */
+  reachable: boolean | null
+  /** Frames went out in the last 2 s (or would have, in Simulate). */
+  streaming: boolean
+  /** WLED reports it's showing streamed data. */
+  live: boolean
+  /** From WLED's /json/info, to compare with the layout here. */
+  ledCount?: number
+  matrix?: { w: number; h: number }
+  version?: string
+}
+
+export type PixelTestPattern = 'first' | 'dot' | 'orientation' | 'colors'
+
+/** A song for the LED wall: one step per line. A blank line is a dark step. */
+export interface Song {
+  id: string
+  title: string
+  lines: string[]
+  /** 'auto' decides each line from its letters. */
+  direction: 'auto' | 'rtl' | 'ltr'
+  /** The tile that plays this song's track, if any. */
+  tileId?: string
+  /**
+   * Tap to time: when each line starts, in seconds of the track's file (null: not
+   * timed). With times, the lines follow the track whenever its tile plays.
+   */
+  times?: (number | null)[]
+  /** When the wall goes dark after the last line; null or missing: it stays until the track ends. */
+  endSec?: number | null
+  /** Let the lines follow the track (on unless turned off). */
+  follow?: boolean
+}
+
+/** A song that has tap timing and follows its track. */
+export function songFollows(song: Song): boolean {
+  return !!song.tileId && song.follow !== false && !!song.times?.some((t) => typeof t === 'number')
+}
+
+/** The step a timed song is on at sec in its track: -1 before the first line, lines.length after endSec. */
+export function timedIndex(song: Song, sec: number): number {
+  if (song.endSec != null && sec >= song.endSec) return song.lines.length
+  let index = -1
+  song.times?.forEach((t, i) => {
+    if (typeof t === 'number' && t <= sec && i < song.lines.length) index = i
+  })
+  return index
+}
+
+/** The bitmap fonts bundled for the wall (lib/pixels/fonts.generated.ts). */
+export type PixelFontId = 'small' | 'large' | 'bold' | 'tall'
+
+export interface LyricsSettings {
+  /** Walls (matrix devices) that show lyrics; empty means every matrix. */
+  deviceIds: string[]
+  /** One big line, two small lines, or whichever fits (scrolling when neither does). */
+  layout: 'auto' | 'one' | 'two'
+  /** For one line. */
+  font: PixelFontId
+  /** For two lines. */
+  smallFont: PixelFontId
+  /** #rrggbb */
+  color: string
+  /** 'start' puts Hebrew lines on the right and English on the left. */
+  align: 'center' | 'start'
+  transition: 'cut' | 'fade'
+  /** Pixels per second for lines too long to fit. */
+  scrollSpeed: number
+  /** Words in the color above, or in the running effect's first color (e.g. the team color). */
+  colorFrom: 'set' | 'effect'
+  /** How bright a running effect stays behind the words, 0..100 %. */
+  backdrop: number
+  /** Hebrew vowel points and cantillation marks; off by default, as they don't fit at this size. */
+  keepMarks: boolean
+}
+
+export const DEFAULT_LYRICS: LyricsSettings = {
+  deviceIds: [],
+  layout: 'auto',
+  font: 'bold',
+  smallFont: 'small',
+  color: '#ffffff',
+  align: 'center',
+  transition: 'fade',
+  scrollSpeed: 24,
+  colorFrom: 'set',
+  backdrop: 20,
+  keepMarks: false
+}
+
+/**
+ * solid: the first color (each beat steps to the next when reacting to beats).
+ * fade: slowly through the colors. chase: bands of the colors running along.
+ * rainbow: every hue, moving. sparkle: twinkles in the colors.
+ * vu: a level meter on strips, a spectrum on walls (always follows the music).
+ */
+export type PixelEffectStyle =
+  | 'solid'
+  | 'fade'
+  | 'breathe'
+  | 'gradient'
+  | 'chase'
+  | 'wave'
+  | 'scanner'
+  | 'comet'
+  | 'rainbow'
+  | 'sparkle'
+  | 'twinkle'
+  | 'rain'
+  | 'fire'
+  | 'strobe'
+  | 'vu'
+
+export const PIXEL_EFFECT_LABELS: Record<PixelEffectStyle, string> = {
+  solid: 'Solid',
+  fade: 'Fade',
+  breathe: 'Breathe',
+  gradient: 'Gradient',
+  chase: 'Chase',
+  wave: 'Wave',
+  scanner: 'Scanner',
+  comet: 'Comet',
+  rainbow: 'Rainbow',
+  sparkle: 'Sparkle',
+  twinkle: 'Twinkle',
+  rain: 'Rain',
+  fire: 'Fire',
+  strobe: 'Strobe',
+  vu: 'VU meter'
+}
+
+/** off: runs at its own pace. level: brightness follows the music. beat: flashes (and steps colors) on each beat. */
+export type PixelReact = 'off' | 'level' | 'beat'
+
+export const PIXEL_REACT_LABELS: Record<PixelReact, string> = {
+  off: 'No',
+  level: 'Level',
+  beat: 'Beat'
+}
+
+export interface PixelEffect {
+  style: PixelEffectStyle
+  /** #rrggbb, at least one (rainbow ignores them). */
+  colors: string[]
+  /** 0.25..4, 1 is the normal pace. */
+  speed: number
+  /** 5..100 %, under each device's own limit. */
+  brightness: number
+  react: PixelReact
+  /** The devices it runs on, in order along the path; empty means every pixel device, in settings order. */
+  deviceIds: string[]
+  /** Devices run backwards (e.g. down the second stick). */
+  reversed: string[]
+  /** One run through the devices in order, so a chase goes up one stick, across the wall and on; or the same on each. */
+  span: boolean
+}
+
+export const DEFAULT_PIXEL_EFFECT: PixelEffect = {
+  style: 'chase',
+  colors: ['#ff0040', '#00b0ff'],
+  speed: 1,
+  brightness: 100,
+  react: 'off',
+  deviceIds: [],
+  reversed: [],
+  span: true
+}
+
+/** Named colors for one-tap looks: teams for color war, age groups. */
+export interface PixelPalette {
+  id: string
+  name: string
+  colors: { name: string; color: string }[]
+}
+
+export const DEFAULT_PIXEL_PALETTES: PixelPalette[] = [
+  {
+    id: 'teams',
+    name: 'Teams',
+    colors: [
+      { name: 'Red', color: '#ff1030' },
+      { name: 'Blue', color: '#1060ff' },
+      { name: 'Green', color: '#10d040' },
+      { name: 'Yellow', color: '#ffc800' }
+    ]
+  },
+  {
+    id: 'ages',
+    name: 'Age groups',
+    colors: [
+      { name: 'Group 1', color: '#ff6000' },
+      { name: 'Group 2', color: '#a020ff' },
+      { name: 'Group 3', color: '#00d0c0' },
+      { name: 'Group 4', color: '#ff40a0' }
+    ]
+  }
+]
+
+/** What's on the wall: a song and its step. -1 is before the first line, lines.length after the last. */
+export interface LyricsLive {
+  songId: string
+  index: number
+  /** Dark for now, keeping the place. */
+  blank: boolean
+}
+
+export interface PixelTest {
+  pattern: PixelTestPattern
+  /** One device, or null for every pixel device. */
+  deviceId: string | null
+}
+
+/** What the pixel engine is drawing right now. */
+export interface PixelLive {
+  test: PixelTest | null
+  lyrics: LyricsLive | null
+  /** Effects running now, each on its own devices (none share a device). */
+  effects: PixelEffect[]
+  wall: WallShow | null
+}
+
+/**
+ * What the wall extras are showing, over any lyrics. A countdown runs to endsAt
+ * (the desktop computer's clock) or, while paused, holds leftMs.
+ */
+export type WallShow =
+  | { kind: 'message'; text: string }
+  | { kind: 'clock' }
+  | { kind: 'countdown'; endsAt: number | null; leftMs: number }
+  | { kind: 'scoreboard' }
+  | { kind: 'loop' }
+
+export interface WallTeam {
+  name: string
+  /** #rrggbb */
+  color: string
+  score: number
+}
+
+export interface WallSettings {
+  /** Saved messages, one tap to show. */
+  messages: string[]
+  /** The walk-in loop's messages, shown in turn. */
+  loop: string[]
+  /** Seconds per loop message (longer when one has to scroll). */
+  loopSec: number
+  clock24: boolean
+  /** Text color, or the running effect's first color on the wall (e.g. the team color). */
+  color: string
+  colorFrom: 'set' | 'effect'
+  /** Pixels per second for messages too long to fit. */
+  scrollSpeed: number
+  /** The scoreboard, kept between sessions (color war runs for days). */
+  teams: WallTeam[]
+}
+
+export interface FreeShowSettings {
+  /** Following: ask FreeShow for the live slide about twice a second. */
+  enabled: boolean
+  /** The FreeShow computer, e.g. 192.168.1.20 (127.0.0.1 when it's this one). */
+  host: string
+  /** FreeShow's REST API port: its WebSocket port + 1 (5506 by default). */
+  port: number
+  /** FreeShow's API password, if one is set there. */
+  key: string
+}
+
+export const DEFAULT_FREESHOW: FreeShowSettings = { enabled: false, host: '127.0.0.1', port: 5506, key: '' }
+
+/** How following FreeShow is going, for the Lyrics panel. */
+export interface FreeShowStatus {
+  enabled: boolean
+  /** Reached FreeShow on the last try. */
+  connected: boolean
+  error: string | null
+  /** The live slide's text ('' when the output is clear). */
+  text: string
+}
+
+export const DEFAULT_WALL: WallSettings = {
+  messages: ['Welcome!', 'Lights out in 5 minutes'],
+  loop: ['Welcome!'],
+  loopSec: 6,
+  clock24: false,
+  color: '#ffffff',
+  colorFrom: 'set',
+  scrollSpeed: 24,
+  teams: [
+    { name: 'Red', color: '#ff1030', score: 0 },
+    { name: 'Blue', color: '#1060ff', score: 0 }
+  ]
+}
+
+/** m:ss, or h:mm:ss from an hour up; whole seconds, rounded up so 0:00 is the end. */
+export function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const sec = String(total % 60).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+}
+
+/** Everything that can drive the pixel engine (the desktop window, the Lights window, later the tablet and cues). */
+export type PixelCommand =
+  | { type: 'test'; test: PixelTest | null }
+  /** Stop everything and give every device back to WLED. */
+  | { type: 'handBack' }
+  /** Put a song on the wall (before its first line unless an index is given). */
+  | { type: 'lyricsLoad'; songId: string; index?: number }
+  | { type: 'lyricsStep'; delta: number }
+  /** Dark while keeping the place; toggles without a value. */
+  | { type: 'lyricsBlank'; blank?: boolean }
+  | { type: 'lyricsStop' }
+  /** The slide FreeShow has live (main sends it while following FreeShow); null stops following. */
+  | { type: 'freeshowText'; text: string | null }
+  /**
+   * Run an effect on its devices (taking them from any other effect), or with null
+   * stop effects on deviceIds (empty or left out: every device).
+   */
+  | { type: 'effect'; effect: PixelEffect | null; deviceIds?: string[] }
+  /** Recolor the effects on deviceIds (empty or left out: all of them); with none running there, start fallback. */
+  | { type: 'effectColors'; colors: string[]; fallback?: PixelEffect; deviceIds?: string[] }
+  | WallCommand
+
+/** The wall extras: what the tablet, Companion and actions may send. */
+export type WallCommand =
+  | { type: 'wallMessage'; text: string }
+  | { type: 'wallShow'; kind: 'clock' | 'scoreboard' | 'loop' }
+  /** Start a countdown from sec. */
+  | { type: 'wallCountdown'; sec: number }
+  | { type: 'wallCountdownPause' }
+  /** Add (or take off) time on the countdown showing. */
+  | { type: 'wallCountdownAdd'; sec: number }
+  | { type: 'wallClear' }
+
+/** The lyrics part of PixelCommand: what the remote, Companion, MIDI and actions may send. */
+export type LyricsCommand = Extract<PixelCommand, { type: 'lyricsLoad' | 'lyricsStep' | 'lyricsBlank' | 'lyricsStop' }>
 
 export type OutletKind = 'shelly-gen1' | 'shelly-gen2' | 'tasmota' | 'kasa' | 'sonoff-diy'
 
@@ -432,6 +929,17 @@ export interface IntegrationSettings {
   music: MusicLightsSettings
   /** For light-sensitive people: no sudden light changes anywhere. */
   flashSafe: FlashSafeSettings
+  /** Pixels that Control Center draws and streams to WLED devices (see WledDevice.pixels). */
+  pixels: {
+    /** Draw frames and show them in the preview without sending anything. */
+    simulate: boolean
+    /** One-tap looks in ✨ Effects. */
+    palettes: PixelPalette[]
+  }
+  lyrics: LyricsSettings
+  wall: WallSettings
+  /** Show the slide FreeShow has live on the lyric walls (its API, Settings → Connections in FreeShow). */
+  freeshow: FreeShowSettings
   spotify: {
     /** From the user's own app at developer.spotify.com. */
     clientId: string
@@ -616,6 +1124,8 @@ export interface AppState {
   spotify: { connected: boolean; user: string | null }
   scenes: Scene[]
   cueLists: CueList[]
+  /** Lyrics for the LED wall. */
+  songs: Song[]
   /** The list GO (Space, the tablet, Companion, MIDI) runs. */
   activeCueListId: string | null
   /** Which image search the app uses: Brave with a key, otherwise Wikimedia. */
@@ -687,11 +1197,21 @@ export type RemoteCommand =
   | { type: 'go' }
   | { type: 'cueStandby'; index: number }
   | { type: 'cueStep'; delta: number }
+  /** Lyrics on the pixel walls; main hands these to the desktop window's pixel engine. */
+  | { type: 'lyrics'; cmd: LyricsCommand }
+  /** Wall extras; main hands these to the desktop window's pixel engine. */
+  | { type: 'wall'; cmd: WallCommand }
+  /** Scoreboard: add delta to a team (0-based), or set its score; team null sets every team. */
+  | { type: 'score'; team: number | null; delta?: number; set?: number }
 
 /** WebSocket messages, server to client. */
 export type ServerMessage =
   | { type: 'state'; state: AppState }
   | { type: 'playback'; playback: PlaybackState }
+  /** What's on the lyric wall now (null: nothing). */
+  | { type: 'lyrics'; live: LyricsLive | null }
+  /** leftMs: a countdown's time left when this was sent, so tablets needn't share the desktop's clock. */
+  | { type: 'wall'; live: WallShow | null; leftMs?: number }
 
 /** WebSocket messages, client to server. */
 export type ClientMessage =
@@ -751,6 +1271,10 @@ export interface MidiSettings {
   /** Cue list: fire the standby cue, and step standby back one. */
   go: MidiBinding | null
   cuePrevious: MidiBinding | null
+  /** Lyrics on the wall: next line, previous line, blank (toggles). */
+  lyricsNext?: MidiBinding | null
+  lyricsPrevious?: MidiBinding | null
+  lyricsBlank?: MidiBinding | null
   /** Faders or knobs (CC) for volumes. */
   masterVolume: MidiBinding | null
   cueVolume: MidiBinding | null
@@ -861,6 +1385,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
       sounds: 'all'
     },
     flashSafe: { enabled: false, rampMs: 1000 },
+    pixels: { simulate: false, palettes: DEFAULT_PIXEL_PALETTES },
+    lyrics: DEFAULT_LYRICS,
+    wall: DEFAULT_WALL,
+    freeshow: DEFAULT_FREESHOW,
     spotify: { clientId: '', deviceId: '' }
   }
 }

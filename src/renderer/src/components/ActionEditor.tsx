@@ -1,9 +1,15 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, createContext, useContext, useEffect, useState } from 'react'
 import {
   type DeviceAction,
   type DmxAction,
   type Fixture,
   type IntegrationSettings,
+  type LyricsOp,
+  type PixelEffect,
+  type PixelEffectStyle,
+  type PixelsOp,
+  type Song,
+  type WallOp,
   type MusicStyle,
   type Scene,
   type SpotifyCommand,
@@ -11,10 +17,22 @@ import {
   type WledMode,
   ACTION_ICONS,
   ACTION_LABELS,
+  DEFAULT_PIXEL_EFFECT,
+  LYRICS_OP_LABELS,
   MUSIC_STYLE_LABELS,
+  PIXEL_EFFECT_LABELS,
+  PIXELS_OP_LABELS,
+  WALL_OP_LABELS,
   describeDmxChannel
 } from '@shared/types'
 import { NumberInput, TextInput } from './Field'
+import { ColorList, PaletteLooks, PathPicker, ReactPicker } from './EffectControls'
+
+/** The song library, for Lyrics actions; provided by the desktop window. */
+export const SongsContext = createContext<Song[]>([])
+
+/** The pixel effect running now, for "Use what's running"; provided by the desktop window. */
+export const LiveEffectContext = createContext<(() => PixelEffect[]) | null>(null)
 
 export const field = 'w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
 export const label = 'mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400'
@@ -42,6 +60,12 @@ export function newAction(type: DeviceAction['type'], integrations: IntegrationS
       return { type, command: 'play', uri: '', volume: 50 }
     case 'music':
       return { type, state: 'on', style: null }
+    case 'lyrics':
+      return { type, op: 'load', songId: null, line: null }
+    case 'pixels':
+      return { type, op: 'effect', effect: DEFAULT_PIXEL_EFFECT }
+    case 'wall':
+      return { type, op: 'message', text: '', sec: 300, team: 0, delta: 1 }
   }
 }
 
@@ -92,6 +116,8 @@ interface Props {
 
 export function ActionEditor({ action, integrations, scenes, onChange, onRemove, onTest, loadEffects }: Props) {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const songs = useContext(SongsContext)
+  const liveEffect = useContext(LiveEffectContext)
   const test = async (): Promise<void> => {
     setResult(null)
     const err = await onTest()
@@ -190,6 +216,119 @@ export function ActionEditor({ action, integrations, scenes, onChange, onRemove,
               </select>
             )}
             <p className="text-xs text-slate-500">Lights that follow the music are chosen in 💡 Lights → Music.</p>
+          </>
+        )}
+        {action.type === 'lyrics' && (
+          <>
+            <select className={field} value={action.op} onChange={(e) => onChange({ ...action, op: e.target.value as LyricsOp })} aria-label="Lyrics">
+              {Object.entries(LYRICS_OP_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            {action.op === 'load' &&
+              (songs.length ? (
+                <>
+                  <select className={field} value={action.songId ?? ''} onChange={(e) => onChange({ ...action, songId: e.target.value || null, line: null })} aria-label="Song">
+                    {!songs.some((s) => s.id === action.songId) && <option value="">Choose a song…</option>}
+                    {songs.map((s) => <option key={s.id} value={s.id}>{s.title || 'Untitled'}</option>)}
+                  </select>
+                  <select className={field} value={action.line ?? 0} onChange={(e) => onChange({ ...action, line: Number(e.target.value) || null })} aria-label="Start at">
+                    <option value={0}>Dark, ready for its first line</option>
+                    {(songs.find((s) => s.id === action.songId)?.lines ?? []).map((l, i) => (
+                      <option key={i} value={i + 1}>
+                        Line {i + 1}: {l || '(dark)'}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <p className="text-xs text-slate-500">Add songs in 💡 Lights → 🎤 Lyrics.</p>
+              ))}
+            {action.op === 'blank' && <p className="text-xs text-slate-500">The wall goes dark and keeps its place; the next line brings it back.</p>}
+          </>
+        )}
+        {action.type === 'pixels' && (
+          <>
+            <select className={field} value={action.op} onChange={(e) => onChange({ ...action, op: e.target.value as PixelsOp })} aria-label="Pixel effect">
+              {Object.entries(PIXELS_OP_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            {(action.op === 'effect' || action.op === 'colors') && (
+              <>
+                {action.op === 'effect' && (
+                  <div className="flex gap-2">
+                    <select
+                      className={field}
+                      value={action.effect.style}
+                      onChange={(e) => onChange({ ...action, effect: { ...action.effect, style: e.target.value as PixelEffectStyle } })}
+                      aria-label="Effect"
+                    >
+                      {Object.entries(PIXEL_EFFECT_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
+                    {liveEffect && (
+                      <button
+                        onClick={() => {
+                          // The running effect on this action's devices, else the first one running.
+                          const running = liveEffect()
+                          const mine = action.effect.deviceIds
+                          const e = running.find((r) => !mine.length || !r.deviceIds.length || r.deviceIds.some((id) => mine.includes(id))) ?? running[0]
+                          if (e) onChange({ ...action, effect: e })
+                          setResult(e ? { ok: true, text: 'Copied the running effect' } : { ok: false, text: 'No effect is running (💡 Lights → ✨ Effects)' })
+                        }}
+                        className="shrink-0 rounded-md bg-slate-800 px-2 text-xs hover:bg-slate-700"
+                        title="Copy the effect running in ✨ Effects into this action"
+                      >
+                        Use what's running
+                      </button>
+                    )}
+                  </div>
+                )}
+                <ColorList colors={action.effect.colors} onChange={(colors) => onChange({ ...action, effect: { ...action.effect, colors } })} />
+                {integrations.pixels.palettes?.length > 0 && (
+                  <PaletteLooks palettes={integrations.pixels.palettes} current={action.effect.colors} onPick={(colors) => onChange({ ...action, effect: { ...action.effect, colors } })} />
+                )}
+                {action.op === 'colors' && <p className="text-xs text-slate-500">Recolors the effect that's running; with none running, runs a {PIXEL_EFFECT_LABELS[action.effect.style].toLowerCase()} in these colors.</p>}
+                {action.op === 'effect' && (
+                  <>
+                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                      🎵 Music
+                      <div className="flex-1">
+                        <ReactPicker value={action.effect.react} onChange={(react) => onChange({ ...action, effect: { ...action.effect, react } })} />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <NumberField label="Speed ×" min={0.25} max={4} step={0.25} value={action.effect.speed} onChange={(speed) => onChange({ ...action, effect: { ...action.effect, speed } })} />
+                      <NumberField label="Brightness %" min={5} max={100} value={action.effect.brightness} onChange={(brightness) => onChange({ ...action, effect: { ...action.effect, brightness } })} />
+                    </div>
+                    <span className={label}>Runs on</span>
+                    <PathPicker devices={integrations.wled.filter((d) => d.pixels)} effect={action.effect} onChange={(patch) => onChange({ ...action, effect: { ...action.effect, ...patch } })} />
+                  </>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {action.type === 'wall' && (
+          <>
+            <select className={field} value={action.op} onChange={(e) => onChange({ ...action, op: e.target.value as WallOp })} aria-label="Wall">
+              {Object.entries(WALL_OP_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            {action.op === 'message' && (
+              <TextInput className={field} value={action.text} placeholder="The message" dir="auto" onCommit={(text) => onChange({ ...action, text })} />
+            )}
+            {action.op === 'countdown' && (
+              <NumberField label="Minutes" min={0.25} step={0.5} value={action.sec / 60} onChange={(m) => onChange({ ...action, sec: Math.round(m * 60) })} />
+            )}
+            {action.op === 'score' && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className={label}>Team</span>
+                  <select className={field} value={action.team} onChange={(e) => onChange({ ...action, team: Number(e.target.value) })}>
+                    {integrations.wall.teams.map((t, i) => <option key={i} value={i}>{t.name || `Team ${i + 1}`}</option>)}
+                  </select>
+                </label>
+                <NumberField label="Add (− takes off)" min={-1000} max={1000} value={action.delta} onChange={(delta) => onChange({ ...action, delta })} />
+              </div>
+            )}
+            {action.op === 'score' && <p className="text-xs text-slate-500">Changes the score without changing what the wall shows.</p>}
+            {action.op === 'loop' && <p className="text-xs text-slate-500">Its messages are set in 💡 Lights → 🪧 Wall.</p>}
           </>
         )}
         {action.type === 'outlet' && (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AppState, ClientMessage, PlaybackState, ServerMessage } from '@shared/types'
+import type { AppState, ClientMessage, LyricsLive, PlaybackState, ServerMessage, WallShow } from '@shared/types'
 import { currentRemoteKey, serverHost, setRemoteKey } from './media'
 import { applyTheme } from './theme'
 
@@ -12,6 +12,9 @@ const WRONG_PASSWORD = 4001
 export function useRemote() {
   const [state, setState] = useState<AppState | null>(null)
   const [playback, setPlayback] = useState<PlaybackState>({})
+  const [lyrics, setLyrics] = useState<LyricsLive | null>(null)
+  /** The wall extras; a running countdown ends at endsAt on this device's clock (from the time left when it arrived). */
+  const [wall, setWall] = useState<{ live: WallShow; endsAt: number | null } | null>(null)
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const socket = useRef<WebSocket | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -36,6 +39,9 @@ export function useRemote() {
           applyTheme(msg.state.settings.theme)
         }
         else if (msg.type === 'playback') setPlayback(msg.playback)
+        else if (msg.type === 'lyrics') setLyrics(msg.live)
+        else if (msg.type === 'wall')
+          setWall(msg.live ? { live: msg.live, endsAt: msg.live.kind === 'countdown' && msg.live.endsAt !== null ? Date.now() + (msg.leftMs ?? 0) : null } : null)
       }
       ws.onclose = (e) => {
         if (stopped) return
@@ -62,5 +68,5 @@ export function useRemote() {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(msg))
   }, [])
 
-  return { state, playback, status, send, login }
+  return { state, playback, lyrics, wall, status, send, login }
 }
