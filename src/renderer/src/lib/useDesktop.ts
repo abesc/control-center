@@ -67,6 +67,8 @@ export function useDesktop() {
   // Auto-level: measure each sound file's loudness once, in the background.
   const [leveling, setLeveling] = useState<{ done: number; total: number } | null>(null)
   const measuring = useRef(false)
+  const latestTiles = useRef<AppState['tiles']>({})
+  latestTiles.current = state?.tiles ?? {}
   useEffect(() => {
     if (!state || measuring.current) return
     const queue = Object.values(state.tiles).filter(needsMeasuring)
@@ -78,9 +80,12 @@ export function useDesktop() {
       setLeveling({ done, total: queue.length })
       for (const tile of queue) {
         const loudness = await measureTile(engine, tile)
+        // The tile as it is now, not as it was when the batch started: it may have been
+        // trimmed or edited by hand while earlier sounds were being measured.
+        const now = latestTiles.current[tile.id] ?? tile
         // A new sound (never measured) that starts with silence: trim it, if that's on.
-        const start = autoTrim && !tile.loudness ? autoTrimStart(tile, loudness) : null
-        await api.updateTile(tile.id, start === null ? { loudness } : { loudness, actions: tile.actions.map((a) => (a.type === 'audio' ? { ...a, trimStartSec: start } : a)) })
+        const start = autoTrim && !now.loudness ? autoTrimStart(now, loudness) : null
+        await api.updateTile(tile.id, start === null ? { loudness } : { loudness, actions: now.actions.map((a) => (a.type === 'audio' ? { ...a, trimStartSec: start } : a)) })
         setLeveling({ done: ++done, total: queue.length })
         await new Promise((r) => setTimeout(r, 30)) // let playback breathe
       }
