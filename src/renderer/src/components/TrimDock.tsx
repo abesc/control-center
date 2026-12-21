@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type AudioAction, type PlaybackState, type Tile, trimOf } from '@shared/types'
+import { autoTrimStart } from '@/audio/leveler'
 import type { DesktopApi } from '../../../preload/api'
 import type { WaveView } from '@/audio/engine'
 import { isTypingTarget } from '@/lib/hotkeys'
@@ -55,7 +56,8 @@ export function TrimDock({ tileIds, tiles, selectedId, cuePlayback, api, getWave
 
   const tilesRef = useRef(tiles)
   tilesRef.current = tiles
-  const [undo, setUndo] = useState<{ tileId: string; start?: number; end?: number | null }[]>([])
+  /** Each step is one or more tiles' trims as they were (Auto-trim changes many at once). */
+  const [undo, setUndo] = useState<{ tileId: string; start?: number; end?: number | null }[][]>([])
   const write = useCallback(
     (tileId: string, patch: Partial<AudioAction>) => {
       const t = tilesRef.current[tileId]
@@ -67,7 +69,7 @@ export function TrimDock({ tileIds, tiles, selectedId, cuePlayback, api, getWave
     (tileId: string, start: number | undefined, end: number | null) => {
       const before = audioOf(tilesRef.current[tileId])
       if (!before) return
-      setUndo((u) => [...u.slice(-99), { tileId, start: before.trimStartSec, end: before.trimEndSec }])
+      setUndo((u) => [...u.slice(-99), [{ tileId, start: before.trimStartSec, end: before.trimEndSec }]])
       write(tileId, { trimStartSec: start, trimEndSec: end })
     },
     [write]
@@ -76,8 +78,16 @@ export function TrimDock({ tileIds, tiles, selectedId, cuePlayback, api, getWave
     const last = undo[undo.length - 1]
     if (!last) return
     setUndo((u) => u.slice(0, -1))
-    write(last.tileId, { trimStartSec: last.start, trimEndSec: last.end ?? null })
-    if (last.tileId !== selectedId) onSelect(last.tileId)
+    for (const t of last) write(t.tileId, { trimStartSec: t.start, trimEndSec: t.end ?? null })
+    if (last.length === 1 && last[0].tileId !== selectedId) onSelect(last[0].tileId)
+  }
+  /** Sounds here that start with silence and have no start trim yet. */
+  const autoable = list.filter((id) => autoTrimStart(tiles[id]) !== null)
+  const autoTrimAll = (): void => {
+    const step = autoable.map((id) => ({ tileId: id, start: audioOf(tiles[id])?.trimStartSec, end: audioOf(tiles[id])?.trimEndSec }))
+    if (!step.length) return
+    setUndo((u) => [...u.slice(-99), step])
+    for (const id of autoable) write(id, { trimStartSec: autoTrimStart(tiles[id])! })
   }
 
   // Previous / Next and Undo from the keyboard. Runs before the app's own hotkeys.
@@ -111,7 +121,19 @@ export function TrimDock({ tileIds, tiles, selectedId, cuePlayback, api, getWave
           <button onClick={() => onPasteImage(tile.id)} className={btn} title="Put the picture you copied on this tile (⌘V)">📋 Paste image</button>
         )}
         {imageMessage && <span className="min-w-0 truncate text-xs text-amber-300" role="status">{imageMessage}</span>}
-        <button onClick={undoLast} disabled={!undo.length} className={`ml-auto ${btn}`} title="Undo the last trim (⌘Z)">↶ Undo</button>
+        <button
+          onClick={autoTrimAll}
+          disabled={!autoable.length}
+          className={`ml-auto ${btn}`}
+          title={
+            autoable.length
+              ? `Trim the silence before ${autoable.length} sound${autoable.length === 1 ? '' : 's'} on this board start (ones with no start trim yet). ⌘Z undoes it.`
+              : 'Every sound on this board starts at once, or its start is already trimmed'
+          }
+        >
+          ✨ Auto-trim{autoable.length ? ` ${autoable.length}` : ''}
+        </button>
+        <button onClick={undoLast} disabled={!undo.length} className={btn} title="Undo the last trim (⌘Z)">↶ Undo</button>
         <button onClick={onClose} className="shrink-0 rounded-md bg-sky-600 px-4 py-1 text-sm font-medium text-white hover:bg-sky-500">Done</button>
       </div>
       {tile && audio && canTrim(tile) ? (
@@ -124,6 +146,7 @@ export function TrimDock({ tileIds, tiles, selectedId, cuePlayback, api, getWave
           onPreviewFrom={onPreviewFrom}
           onStopPreview={onStopPreview}
           previewPosition={previewPosition}
+          autoStart={tile.loudness?.mtimeMs === tile.mtimeMs ? tile.loudness.startSec : undefined}
           onSave={saveTrim}
           onFade={(endFadeMs) => write(tile.id, { endFadeMs })}
         />
@@ -165,11 +188,13 @@ interface TimelineProps {
   onPreviewFrom: Props['onPreviewFrom']
   onStopPreview: Props['onStopPreview']
   previewPosition: Props['previewPosition']
+  /** Where the sound starts, from its measurement. */
+  autoStart?: number
   onSave: (tileId: string, start: number | undefined, end: number | null) => void
   onFade: (ms: number) => void
 }
 
-function Timeline({ tileId, audio, playing, getWaveView, onPreviewFrom, onStopPreview, previewPosition, onSave, onFade }: TimelineProps) {
+function Timeline({ tileId, audio, playing, getWaveView, onPreviewFrom, onStopPreview, previewPosition, autoStart, onSave, onFade }: TimelineProps) {
   const [wave, setWave] = useState<WaveView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [trim, setTrim] = useState<Span>({ start: 0, end: 0 })
@@ -582,6 +607,26 @@ function Timeline({ tileId, audio, playing, getWaveView, onPreviewFrom, onStopPr
             >
               Set here
             </button>
+            {h === 'start' && (
+              <button
+                onClick={() => {
+                  if (autoStart === undefined) return
+                  place('start', autoStart)
+                  saveSoon(0)
+                }}
+                disabled={autoStart === undefined}
+                className={btn}
+                title={
+                  autoStart === undefined
+                    ? 'Still measuring this sound'
+                    : autoStart > 0
+                      ? `Start just before the sound gets audible (${autoStart.toFixed(3)} s)`
+                      : 'This sound starts at once: Auto puts the start at 0'
+                }
+              >
+                ✨ Auto
+              </button>
+            )}
           </div>
         ))}
         <label className="flex items-center gap-1" title="Fade out just before the end">

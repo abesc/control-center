@@ -14,6 +14,8 @@ interface Props {
   onPreviewFrom: (sec: number) => void
   onStopPreview: () => void
   onChange: (patch: Partial<AudioAction>) => void
+  /** Where the sound starts, from its measurement, for ✨ Auto start. */
+  autoStart?: number
 }
 
 const HEIGHT = 72
@@ -25,7 +27,7 @@ const MIN_LENGTH_SEC = 0.05
  * tile plays. Click anywhere else to hear the file from there on the cue
  * output. The audio file itself is never changed.
  */
-export function TrimEditor({ tileId, audio, playback, cuePlayback, getWaveform, onPreviewFrom, onStopPreview, onChange }: Props) {
+export function TrimEditor({ tileId, audio, playback, cuePlayback, getWaveform, onPreviewFrom, onStopPreview, onChange, autoStart }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [wave, setWave] = useState<{ peaks: number[]; durationSec: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -184,6 +186,15 @@ export function TrimEditor({ tileId, audio, playback, cuePlayback, getWaveform, 
             <button onClick={() => onPreviewFrom(start)} className="whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700" title="Listen from the trimmed start">▶ Start</button>
             <button onClick={() => onPreviewFrom(Math.max(start, end - 2))} className="whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700" title="Listen to the last 2 seconds before the trimmed end">▶ End</button>
             <button onClick={onStopPreview} className="whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700">■ Stop</button>
+            {autoStart !== undefined && (
+              <button
+                onClick={() => commit(Math.min(autoStart, end - MIN_LENGTH_SEC), end)}
+                className="whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700"
+                title={autoStart > 0 ? `Start just before the sound gets audible (${autoStart.toFixed(3)} s)` : 'This sound starts at once: puts the start at 0'}
+              >
+                ✨ Auto start
+              </button>
+            )}
             {trimmed && (
               <button
                 onClick={() => onChange({ trimStartSec: undefined, trimEndSec: null })}
