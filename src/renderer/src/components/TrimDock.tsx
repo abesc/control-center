@@ -211,8 +211,12 @@ function Timeline({ tileId, audio, playing, getWaveView, onPreviewFrom, onStopPr
   const mapHead = useRef<HTMLDivElement>(null)
 
   const duration = wave?.durationSec ?? 0
+  // The saved trim as it is now: the waveform loads after the first render, and an
+  // Auto trim (or another window) may have changed it in the meantime.
+  const latestAudio = useRef(audio)
+  latestAudio.current = audio
   const savedTrim = (d: number): Span => {
-    const [s, e] = trimOf(audio)
+    const [s, e] = trimOf(latestAudio.current)
     return { start: Math.min(s, d), end: Math.min(e ?? d, d) }
   }
 
