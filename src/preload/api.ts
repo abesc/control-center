@@ -1,4 +1,5 @@
 import type {
+  FreeShowStatus,
   AppSettings,
   AppState,
   BoardSettings,
@@ -87,6 +88,9 @@ export interface DesktopApi {
   releasePixels(ids: string[]): void
   pixelStatus(): Promise<Record<string, PixelStatus>>
   onPixelStatus(cb: (status: Record<string, PixelStatus>) => void): () => void
+  /** Following FreeShow (Lyrics panel). */
+  freeshowStatus(): Promise<FreeShowStatus>
+  onFreeShowStatus(cb: (status: FreeShowStatus) => void): () => void
   /** The popout window gets every frame sent; an empty frame means that device was handed back. */
   onPixelFrames(cb: (frames: Record<string, Uint8Array> | null) => void): () => void
   openPixelWindow(): Promise<void>

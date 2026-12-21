@@ -28,6 +28,7 @@ import type { DesktopApi, SpotifyDeviceInfo, UpdateStatus } from '../../../prelo
 import { field, label } from './ActionEditor'
 import { NumberInput, TextInput } from './Field'
 import { VolumeSlider } from './VolumeSlider'
+import { type AudioEngine, type OutputInfo, deviceRate } from '@/audio/engine'
 import { ProfileTab } from './ProfileTab'
 import { UpdatesTab } from './UpdatesTab'
 import { MODIFIER_LABELS } from '@/lib/clicks'
@@ -42,6 +43,8 @@ interface Props {
   state: AppState
   api: DesktopApi
   midi: MidiApi
+  /** For the output quality lines. */
+  audio: AudioEngine
   initialTab: Tab
   update: UpdateStatus | null
   /** A sound is playing, so the app shouldn't quit to install. */
@@ -58,7 +61,7 @@ type Tab = SettingsTab
 const hint = 'mt-1 text-xs text-slate-500'
 const smallBtn = 'rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700'
 
-export function SettingsDialog({ state, api, midi, initialTab, update, playing, touring, onClose }: Props) {
+export function SettingsDialog({ state, api, midi, audio, initialTab, update, playing, touring, onClose }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab)
   useEffect(() => setTab(initialTab), [initialTab]) // the tour moves from tab to tab
 
@@ -103,7 +106,7 @@ export function SettingsDialog({ state, api, midi, initialTab, update, playing, 
           <button onClick={onClose} className="mb-3 shrink-0 rounded px-2 text-slate-400 hover:bg-slate-800" aria-label="Close">✕</button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6">
-          {tab === 'General' && <GeneralTab state={state} api={api} />}
+          {tab === 'General' && <GeneralTab state={state} api={api} audio={audio} />}
           {tab === 'Appearance' && <AppearanceTab state={state} api={api} />}
           {tab === 'Clicks' && <ClicksTab state={state} api={api} />}
           {tab === 'MIDI' && <MidiTab state={state} api={api} midi={midi} />}
@@ -121,7 +124,57 @@ export function SettingsDialog({ state, api, midi, initialTab, update, playing, 
 
 // ---- General -----------------------------------------------------------------
 
-function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
+const kHz = (hz: number): string => `${(hz / 1000).toFixed(hz % 1000 ? 1 : 0)} kHz`
+
+/**
+ * How an output is really running: the rate the app mixes at (set when it opened),
+ * the device's rate now, and dropouts since launch. Below 44.1 kHz sounds muffled.
+ */
+function OutputQuality({ audio, output, deviceId }: { audio: AudioEngine; output: 'main' | 'cue'; deviceId: string }) {
+  const [info, setInfo] = useState<OutputInfo>(() => audio.outputInfo(output))
+  const [device, setDevice] = useState<number | null>(null)
+  useEffect(() => {
+    const t = setInterval(() => setInfo(audio.outputInfo(output)), 1000)
+    return () => clearInterval(t)
+  }, [audio, output])
+  useEffect(() => {
+    let live = true
+    const probe = (): void => void deviceRate(deviceId).then((r) => live && setDevice(r))
+    probe()
+    const t = setInterval(probe, 15000)
+    navigator.mediaDevices.addEventListener('devicechange', probe)
+    return () => {
+      live = false
+      clearInterval(t)
+      navigator.mediaDevices.removeEventListener('devicechange', probe)
+    }
+  }, [deviceId])
+  const low = info.sampleRate < 44100
+  const drops = info.underruns ?? 0
+  const bad = low || drops > 0
+  return (
+    <div className={`mt-2 rounded-md px-2.5 py-1.5 text-xs ${bad ? 'bg-amber-950/60 text-amber-200' : 'bg-slate-900 text-slate-400'}`} data-testid={`quality-${output}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+        <span className={low ? 'font-semibold' : 'text-slate-200'}>
+          {low ? '⚠' : '✓'} Playing at {kHz(info.sampleRate)}
+          {low ? ', below full quality' : ', full quality'}
+        </span>
+        {device !== null && device !== info.sampleRate && <span>device now at {kHz(device)} (converted on the way out)</span>}
+        {info.underruns !== null && <span className={drops ? 'font-semibold' : ''}>{drops ? `${drops} dropout${drops === 1 ? '' : 's'} since opening` : 'no dropouts'}</span>}
+        {info.state !== 'running' && <span>output {info.state}</span>}
+      </div>
+      {low && (
+        <p className="mt-1">
+          The output was in a low-quality mode when Control Center opened (a headset or call mode), so sounds will be muffled. Quit and reopen Control Center
+          once the output is back to normal.
+        </p>
+      )}
+      {!low && drops > 0 && <p className="mt-1">The computer couldn't keep up for a moment (clicks or gaps). Closing other busy apps helps.</p>}
+    </div>
+  )
+}
+
+function GeneralTab({ state, api, audio }: { state: AppState; api: DesktopApi; audio: AudioEngine }) {
   const { settings } = state
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
 
@@ -157,6 +210,7 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
       <section>
         <span className={label}>Main output (the room)</span>
         {deviceSelect(settings.mainDeviceId, (id) => void api.updateSettings({ mainDeviceId: id }))}
+        <OutputQuality audio={audio} output="main" deviceId={settings.mainDeviceId} />
         <label className="mt-2 flex items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -171,6 +225,7 @@ function GeneralTab({ state, api }: { state: AppState; api: DesktopApi }) {
       <section>
         <span className={label}>Cue output (headphones)</span>
         {deviceSelect(settings.cueDeviceId, (id) => void api.updateSettings({ cueDeviceId: id }))}
+        <OutputQuality audio={audio} output="cue" deviceId={settings.cueDeviceId} />
         <VolumeSlider label="Volume" value={settings.cueVolume} onChange={(v) => void api.updateSettings({ cueVolume: v })} className="mt-2" />
         <label className="mt-2 flex items-center gap-2 text-sm">
           <input

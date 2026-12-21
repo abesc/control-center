@@ -19,9 +19,10 @@ import { NumberInput, TextInput } from './Field'
 import { PixelsPanel } from './PixelsPanel'
 import { LyricsPanel } from './LyricsPanel'
 import { EffectsPanel } from './EffectsPanel'
+import { WallPanel } from './WallPanel'
 import type { PixelControl } from '@/lib/pixels/engine'
 
-type LightsView = 'faders' | 'pixels' | 'effects' | 'lyrics'
+type LightsView = 'faders' | 'pixels' | 'effects' | 'lyrics' | 'wall'
 
 type Change = { channel: number; value: number }
 
@@ -75,7 +76,7 @@ export function LightsDock({ state, api, onClose, pixels, windowed = false }: Pr
   const [view, setViewState] = useState<LightsView>(() => {
     try {
       const v = localStorage.getItem('cc-lights-view')
-      return v === 'pixels' || v === 'effects' || v === 'lyrics' ? v : 'faders'
+      return v === 'pixels' || v === 'effects' || v === 'lyrics' || v === 'wall' ? v : 'faders'
     } catch {
       return 'faders'
     }
@@ -206,7 +207,8 @@ export function LightsDock({ state, api, onClose, pixels, windowed = false }: Pr
               ['faders', '💡 Faders'],
               ['pixels', '🟪 Pixels'],
               ['effects', '✨ Effects'],
-              ['lyrics', '🎤 Lyrics']
+              ['lyrics', '🎤 Lyrics'],
+              ['wall', '🪧 Wall']
             ] as const
           ).map(([v, text]) => (
             <button
@@ -327,6 +329,8 @@ export function LightsDock({ state, api, onClose, pixels, windowed = false }: Pr
 
       {view === 'lyrics' ? (
         <LyricsPanel state={state} api={api} engine={pixels} fill={windowed} />
+      ) : view === 'wall' ? (
+        <WallPanel state={state} api={api} engine={pixels} fill={windowed} />
       ) : view === 'effects' ? (
         <EffectsPanel state={state} api={api} engine={pixels} fill={windowed} />
       ) : !faders ? (

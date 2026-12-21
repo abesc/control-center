@@ -57,6 +57,8 @@ function mergeIntegrations(base: IntegrationSettings, patch?: Partial<Integratio
     flashSafe: { ...base.flashSafe, ...patch?.flashSafe },
     pixels: { ...base.pixels, ...patch?.pixels },
     lyrics: { ...base.lyrics, ...patch?.lyrics },
+    wall: { ...base.wall, ...patch?.wall },
+    freeshow: { ...base.freeshow, ...patch?.freeshow },
     spotify: { ...base.spotify, ...patch?.spotify }
   }
 }
@@ -467,6 +469,20 @@ export class Store {
     if (!tile) return
     tile.missing = true
     this.changed()
+  }
+
+  /**
+   * Mark tiles whose files are gone as missing: a safety net for deletions the
+   * folder watcher didn't report.
+   */
+  recheckFiles(exists: (relPath: string) => boolean): void {
+    let gone = false
+    for (const tile of Object.values(this.data.tiles)) {
+      if (tile.boardId !== undefined || tile.missing || exists(tile.path)) continue
+      tile.missing = true
+      gone = true
+    }
+    if (gone) this.changed()
   }
 
   /** After a full scan, mark tiles whose files were not found as missing. */

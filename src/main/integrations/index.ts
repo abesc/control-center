@@ -1,4 +1,4 @@
-import { type AppSettings, type DeviceAction, type PixelCommand, type PixelLive, type PixelStatus, type Scene, type SoundFrame, type TileAction, fixtureEnd, lyricsCommand, pixelsCommand } from '@shared/types'
+import { type AppSettings, type DeviceAction, type PixelCommand, type PixelLive, type PixelStatus, type Scene, type SoundFrame, type TileAction, fixtureEnd, lyricsCommand, pixelsCommand, wallCommand } from '@shared/types'
 import type { Store } from '../store'
 import { DmxOutput } from './dmx'
 import { MusicLights } from './music'
@@ -62,7 +62,7 @@ export class Integrations {
     }
     // A pixel effect that's running is part of the look; devices it (or lyrics) draws on can't be read back from WLED.
     const live = this.pixelEngine.live()
-    if (live.effect) actions.push({ type: 'pixels', op: 'effect', effect: live.effect })
+    for (const effect of live.effects ?? []) actions.push({ type: 'pixels', op: 'effect', effect })
     const streaming = this.pixels.snapshot()
     await Promise.all(
       this.store.settings.integrations.wled.filter((d) => !streaming[d.id]?.streaming).map(async (device) => {
@@ -97,6 +97,22 @@ export class Integrations {
     const device = this.store.settings.integrations.wled.find((d) => d.id === deviceId)
     if (!device) throw new Error('WLED: unknown device')
     return wledEffects(device)
+  }
+
+  /**
+   * Scoreboard: add delta to a team's score, or set it; team null means every team
+   * (e.g. set 0 to reset). Scores are saved, so they last between sessions.
+   */
+  score(team: number | null, delta?: number, set?: number): void {
+    const { integrations } = this.store.settings
+    const teams = integrations.wall.teams
+    if (team !== null && !teams[team]) throw new Error(`Scoreboard: there's no team ${team + 1}`)
+    const next = teams.map((t, i) => {
+      if (team !== null && i !== team) return t
+      const score = set !== undefined && Number.isFinite(set) ? set : t.score + (Number.isFinite(delta) ? (delta as number) : 0)
+      return { ...t, score: Math.max(-99999, Math.min(99999, Math.round(score))) }
+    })
+    this.store.updateSettings({ integrations: { ...integrations, wall: { ...integrations.wall, teams: next } } })
   }
 
   /** Run every device action at once; one failing doesn't stop the others. */
@@ -144,6 +160,14 @@ export class Integrations {
         if (!cmd) throw new Error('Lyrics: choose a song for this action')
         if (cmd.type === 'lyricsLoad' && !this.store.songs.some((s) => s.id === cmd.songId)) throw new Error('Lyrics: that song was deleted')
         this.pixelEngine.command(cmd)
+        return
+      }
+      case 'wall': {
+        if (action.op === 'score') return this.score(action.team, action.delta)
+        const cmd = wallCommand(action)
+        if (cmd?.type === 'wallMessage' && !cmd.text.trim()) throw new Error('Wall: type the message for this action')
+        if (!integrations.wled.some((d) => d.pixels?.kind === 'matrix')) throw new Error('Wall: no pixel walls yet (Settings → Lighting → a WLED device\'s Pixels → matrix)')
+        if (cmd) this.pixelEngine.command(cmd)
         return
       }
       case 'pixels':

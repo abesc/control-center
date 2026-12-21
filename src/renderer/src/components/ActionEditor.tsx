@@ -9,6 +9,7 @@ import {
   type PixelEffectStyle,
   type PixelsOp,
   type Song,
+  type WallOp,
   type MusicStyle,
   type Scene,
   type SpotifyCommand,
@@ -21,6 +22,7 @@ import {
   MUSIC_STYLE_LABELS,
   PIXEL_EFFECT_LABELS,
   PIXELS_OP_LABELS,
+  WALL_OP_LABELS,
   describeDmxChannel
 } from '@shared/types'
 import { NumberInput, TextInput } from './Field'
@@ -30,7 +32,7 @@ import { ColorList, PaletteLooks, PathPicker, ReactPicker } from './EffectContro
 export const SongsContext = createContext<Song[]>([])
 
 /** The pixel effect running now, for "Use what's running"; provided by the desktop window. */
-export const LiveEffectContext = createContext<(() => PixelEffect | null) | null>(null)
+export const LiveEffectContext = createContext<(() => PixelEffect[]) | null>(null)
 
 export const field = 'w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
 export const label = 'mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400'
@@ -62,6 +64,8 @@ export function newAction(type: DeviceAction['type'], integrations: IntegrationS
       return { type, op: 'load', songId: null, line: null }
     case 'pixels':
       return { type, op: 'effect', effect: DEFAULT_PIXEL_EFFECT }
+    case 'wall':
+      return { type, op: 'message', text: '', sec: 300, team: 0, delta: 1 }
   }
 }
 
@@ -261,7 +265,10 @@ export function ActionEditor({ action, integrations, scenes, onChange, onRemove,
                     {liveEffect && (
                       <button
                         onClick={() => {
-                          const e = liveEffect()
+                          // The running effect on this action's devices, else the first one running.
+                          const running = liveEffect()
+                          const mine = action.effect.deviceIds
+                          const e = running.find((r) => !mine.length || !r.deviceIds.length || r.deviceIds.some((id) => mine.includes(id))) ?? running[0]
                           if (e) onChange({ ...action, effect: e })
                           setResult(e ? { ok: true, text: 'Copied the running effect' } : { ok: false, text: 'No effect is running (💡 Lights → ✨ Effects)' })
                         }}
@@ -296,6 +303,32 @@ export function ActionEditor({ action, integrations, scenes, onChange, onRemove,
                 )}
               </>
             )}
+          </>
+        )}
+        {action.type === 'wall' && (
+          <>
+            <select className={field} value={action.op} onChange={(e) => onChange({ ...action, op: e.target.value as WallOp })} aria-label="Wall">
+              {Object.entries(WALL_OP_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            {action.op === 'message' && (
+              <TextInput className={field} value={action.text} placeholder="The message" dir="auto" onCommit={(text) => onChange({ ...action, text })} />
+            )}
+            {action.op === 'countdown' && (
+              <NumberField label="Minutes" min={0.25} step={0.5} value={action.sec / 60} onChange={(m) => onChange({ ...action, sec: Math.round(m * 60) })} />
+            )}
+            {action.op === 'score' && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className={label}>Team</span>
+                  <select className={field} value={action.team} onChange={(e) => onChange({ ...action, team: Number(e.target.value) })}>
+                    {integrations.wall.teams.map((t, i) => <option key={i} value={i}>{t.name || `Team ${i + 1}`}</option>)}
+                  </select>
+                </label>
+                <NumberField label="Add (− takes off)" min={-1000} max={1000} value={action.delta} onChange={(delta) => onChange({ ...action, delta })} />
+              </div>
+            )}
+            {action.op === 'score' && <p className="text-xs text-slate-500">Changes the score without changing what the wall shows.</p>}
+            {action.op === 'loop' && <p className="text-xs text-slate-500">Its messages are set in 💡 Lights → 🪧 Wall.</p>}
           </>
         )}
         {action.type === 'outlet' && (

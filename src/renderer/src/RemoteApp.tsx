@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BoardGrid } from '@/components/BoardGrid'
 import { NowPlaying } from '@/components/NowPlaying'
 import { VolumeSlider } from '@/components/VolumeSlider'
 import { useRemote } from '@/lib/useRemote'
-import { type AppState, type ClientMessage, type LyricsCommand, type LyricsLive, cueLabel } from '@shared/types'
+import { type AppState, type ClientMessage, type LyricsCommand, type LyricsLive, type WallCommand, type WallShow, cueLabel, formatCountdown } from '@shared/types'
 
 /** Tablet remote: pick a board, fire tiles, stop all, set volumes. Plays no audio itself. */
 export function RemoteApp() {
-  const { state, playback, lyrics, status, send, login } = useRemote()
+  const { state, playback, lyrics, wall, status, send, login } = useRemote()
   const [showLyrics, setShowLyrics] = useRemembered('cc-remote-lyrics')
+  const [showWall, setShowWall] = useRemembered('cc-remote-wall')
+  const hasWall = !!state?.settings.integrations.wled.some((d) => d.pixels?.kind === 'matrix')
   const [activeId, setActiveId] = useState<string | null>(null)
   // Zoom is per tablet: a minimum tile width, remembered on this device.
   const [tilePx, setTilePx] = useState(() => {
@@ -88,6 +90,16 @@ export function RemoteApp() {
                 🎤 Lyrics
               </button>
             )}
+            {hasWall && (
+              <button
+                onClick={() => setShowWall(!showWall)}
+                className={`ml-1 h-8 rounded-md px-2 text-sm ${showWall || wall ? 'bg-sky-700 text-white' : 'bg-slate-800'}`}
+                aria-pressed={showWall || !!wall}
+                title="Messages, clock, countdown and scoreboard on the wall"
+              >
+                🪧 Wall
+              </button>
+            )}
           </div>
         </div>
         {cueList && cueList.cues.length > 0 && (
@@ -111,6 +123,7 @@ export function RemoteApp() {
           </div>
         )}
         {state.songs.length > 0 && (showLyrics || lyrics) && <LyricsBar state={state} live={lyrics} send={send} />}
+        {hasWall && (showWall || wall) && <WallBar state={state} wall={wall} send={send} />}
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto p-4">
         {board ? (
@@ -137,6 +150,87 @@ export function RemoteApp() {
         onPauseResume={(tileId) => send({ type: 'pauseResume', tileId })}
         onStop={(tileId) => send({ type: 'stopTile', tileId })}
       />
+    </div>
+  )
+}
+
+/** The wall extras from the tablet: messages, clock, countdown, scoreboard, walk-in loop. */
+function WallBar({ state, wall, send }: { state: AppState; wall: { live: WallShow; endsAt: number | null } | null; send: (msg: ClientMessage) => void }) {
+  const [text, setText] = useState('')
+  const [, tick] = useState(0)
+  const running = wall?.live.kind === 'countdown' && wall.endsAt !== null
+  useEffect(() => {
+    if (!running) return
+    const id = setInterval(() => tick((n) => n + 1), 250)
+    return () => clearInterval(id)
+  }, [running])
+  const cmd = (c: WallCommand): void => send({ type: 'wall', cmd: c })
+  const settings = state.settings.integrations.wall
+  const w = wall?.live
+  const status = !w
+    ? 'Nothing extra on the wall'
+    : w.kind === 'message'
+      ? w.text
+      : w.kind === 'countdown'
+        ? `⏱ ${formatCountdown(wall.endsAt !== null ? wall.endsAt - Date.now() : w.leftMs)}${w.endsAt === null ? ' (paused)' : ''}`
+        : { clock: '🕐 Clock', scoreboard: '🏆 Scoreboard', loop: '🔁 Walk-in loop' }[w.kind]
+  const b = 'shrink-0 rounded-lg bg-slate-800 px-3 py-2 text-sm'
+  const on = (k: WallShow['kind']): string => (w?.kind === k ? '!bg-sky-700 text-white' : '')
+  return (
+    <div className="flex flex-col gap-2 border-t border-slate-800 pt-2">
+      <div className="flex items-center gap-2">
+        <span className={`min-w-0 flex-1 truncate font-medium ${w ? 'text-emerald-400' : 'text-slate-500'}`} dir="auto">{status}</span>
+        {w && (
+          <button onPointerDown={() => cmd({ type: 'wallClear' })} className={b}>✕ Clear</button>
+        )}
+      </div>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (text.trim()) cmd({ type: 'wallMessage', text })
+        }}
+      >
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message…" dir="auto" className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" aria-label="Message" />
+        <button type="submit" disabled={!text.trim()} className="shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:bg-slate-800 disabled:text-slate-500">Show</button>
+      </form>
+      {settings.messages.length > 0 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {settings.messages.map((m, i) => (
+            <button key={i} onPointerDown={() => cmd({ type: 'wallMessage', text: m })} dir="auto" className={`${b} max-w-[14rem] truncate ${w?.kind === 'message' && w.text === m ? '!bg-sky-700 text-white' : ''}`}>
+              {m}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button onPointerDown={() => cmd({ type: 'wallShow', kind: 'clock' })} className={`${b} ${on('clock')}`}>🕐 Clock</button>
+        {settings.loop.length > 0 && <button onPointerDown={() => cmd({ type: 'wallShow', kind: 'loop' })} className={`${b} ${on('loop')}`}>🔁 Loop</button>}
+        <span className="ml-1 self-center text-sm text-slate-400">⏱</span>
+        {[1, 3, 5, 10].map((m) => (
+          <button key={m} onPointerDown={() => cmd({ type: 'wallCountdown', sec: m * 60 })} className={b}>{m} min</button>
+        ))}
+        {w?.kind === 'countdown' && (
+          <>
+            <button onPointerDown={() => cmd({ type: 'wallCountdownPause' })} className={b} aria-label={w.endsAt === null ? 'Resume' : 'Pause'}>{w.endsAt === null ? '▶' : '❚❚'}</button>
+            <button onPointerDown={() => cmd({ type: 'wallCountdownAdd', sec: 60 })} className={b}>+1</button>
+          </>
+        )}
+      </div>
+      {settings.teams.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <button onPointerDown={() => cmd({ type: 'wallShow', kind: 'scoreboard' })} className={`${b} ${on('scoreboard')}`}>🏆 Scores</button>
+          {settings.teams.map((t, i) => (
+            <div key={i} className="flex items-center gap-1">
+              <span className="h-4 w-4 shrink-0 rounded" style={{ backgroundColor: t.color }} />
+              <span className="max-w-[6rem] truncate text-sm">{t.name}</span>
+              <button onPointerDown={() => send({ type: 'score', team: i, delta: -1 })} className="h-9 w-9 rounded-lg bg-slate-800 text-lg" aria-label={`${t.name} minus 1`}>−</button>
+              <span className="w-10 text-center text-lg font-bold tabular-nums">{t.score}</span>
+              <button onPointerDown={() => send({ type: 'score', team: i, delta: 1 })} className="h-9 w-9 rounded-lg bg-slate-800 text-lg" aria-label={`${t.name} plus 1`}>+</button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

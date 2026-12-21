@@ -8,7 +8,7 @@ const api = window.cc!
 
 /** A relay to the pixel engine, which lives in the desktop window. */
 function remotePixels(): PixelControl {
-  let live: PixelLive = { test: null, lyrics: null, effect: null }
+  let live: PixelLive = { test: null, lyrics: null, effects: [], wall: null }
   const listeners = new Set<(l: PixelLive) => void>()
   api.onPixelLive((l) => {
     live = l

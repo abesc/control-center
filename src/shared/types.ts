@@ -202,7 +202,7 @@ export type PixelsOp = 'effect' | 'colors' | 'stop' | 'handBack'
 export const PIXELS_OP_LABELS: Record<PixelsOp, string> = {
   effect: 'Run an effect',
   colors: 'Change the colors only',
-  stop: 'Stop the effect',
+  stop: 'Stop the effect (on its devices)',
   handBack: 'Hand every device back to WLED'
 }
 
@@ -223,16 +223,63 @@ export function pixelsCommand(action: PixelsAction): PixelCommand {
     case 'effect':
       return { type: 'effect', effect: action.effect }
     case 'colors':
-      return { type: 'effectColors', colors: action.effect.colors, fallback: action.effect }
+      return { type: 'effectColors', colors: action.effect.colors, fallback: action.effect, deviceIds: action.effect.deviceIds }
     case 'stop':
-      return { type: 'effect', effect: null }
+      return { type: 'effect', effect: null, deviceIds: action.effect.deviceIds }
     case 'handBack':
       return { type: 'handBack' }
   }
 }
 
+export type WallOp = 'message' | 'clock' | 'countdown' | 'pause' | 'scoreboard' | 'loop' | 'clear' | 'score'
+
+export const WALL_OP_LABELS: Record<WallOp, string> = {
+  message: 'Show a message',
+  clock: 'Show the clock',
+  countdown: 'Start a countdown',
+  pause: 'Pause / resume the countdown',
+  scoreboard: 'Show the scoreboard',
+  loop: 'Start the walk-in loop',
+  clear: 'Clear the wall',
+  score: 'Change a score'
+}
+
+/**
+ * The wall extras: a message, the clock, a countdown, the scoreboard or the
+ * walk-in loop, over lyrics (the next lyrics step takes the wall back).
+ * 'score' adds delta to team (0-based) without changing what's showing.
+ */
+export interface WallAction {
+  type: 'wall'
+  op: WallOp
+  text: string
+  sec: number
+  team: number
+  delta: number
+}
+
+/** The engine command a wall action stands for; null for 'score', which main handles itself. */
+export function wallCommand(action: WallAction): WallCommand | null {
+  switch (action.op) {
+    case 'message':
+      return { type: 'wallMessage', text: action.text }
+    case 'countdown':
+      return { type: 'wallCountdown', sec: action.sec }
+    case 'pause':
+      return { type: 'wallCountdownPause' }
+    case 'clock':
+    case 'scoreboard':
+    case 'loop':
+      return { type: 'wallShow', kind: action.op }
+    case 'clear':
+      return { type: 'wallClear' }
+    case 'score':
+      return null
+  }
+}
+
 /** Actions that run in the main process and talk to hardware or services. */
-export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction | LyricsAction | PixelsAction
+export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction | LyricsAction | PixelsAction | WallAction
 
 /** A saved lighting setup: a named list of actions, recalled together. */
 export interface Scene {
@@ -308,7 +355,8 @@ export const ACTION_LABELS: Record<DeviceAction['type'], string> = {
   spotify: 'Spotify',
   music: 'Music lights',
   lyrics: 'Lyrics',
-  pixels: 'Pixel effect'
+  pixels: 'Pixel effect',
+  wall: 'Wall'
 }
 
 export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
@@ -319,7 +367,8 @@ export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
   spotify: '🟢',
   music: '🎵',
   lyrics: '🎤',
-  pixels: '✨'
+  pixels: '✨',
+  wall: '🪧'
 }
 
 /**
@@ -521,6 +570,30 @@ export interface Song {
   direction: 'auto' | 'rtl' | 'ltr'
   /** The tile that plays this song's track, if any. */
   tileId?: string
+  /**
+   * Tap to time: when each line starts, in seconds of the track's file (null: not
+   * timed). With times, the lines follow the track whenever its tile plays.
+   */
+  times?: (number | null)[]
+  /** When the wall goes dark after the last line; null or missing: it stays until the track ends. */
+  endSec?: number | null
+  /** Let the lines follow the track (on unless turned off). */
+  follow?: boolean
+}
+
+/** A song that has tap timing and follows its track. */
+export function songFollows(song: Song): boolean {
+  return !!song.tileId && song.follow !== false && !!song.times?.some((t) => typeof t === 'number')
+}
+
+/** The step a timed song is on at sec in its track: -1 before the first line, lines.length after endSec. */
+export function timedIndex(song: Song, sec: number): number {
+  if (song.endSec != null && sec >= song.endSec) return song.lines.length
+  let index = -1
+  song.times?.forEach((t, i) => {
+    if (typeof t === 'number' && t <= sec && i < song.lines.length) index = i
+  })
+  return index
 }
 
 /** The bitmap fonts bundled for the wall (lib/pixels/fonts.generated.ts). */
@@ -570,14 +643,38 @@ export const DEFAULT_LYRICS: LyricsSettings = {
  * rainbow: every hue, moving. sparkle: twinkles in the colors.
  * vu: a level meter on strips, a spectrum on walls (always follows the music).
  */
-export type PixelEffectStyle = 'solid' | 'fade' | 'chase' | 'rainbow' | 'sparkle' | 'vu'
+export type PixelEffectStyle =
+  | 'solid'
+  | 'fade'
+  | 'breathe'
+  | 'gradient'
+  | 'chase'
+  | 'wave'
+  | 'scanner'
+  | 'comet'
+  | 'rainbow'
+  | 'sparkle'
+  | 'twinkle'
+  | 'rain'
+  | 'fire'
+  | 'strobe'
+  | 'vu'
 
 export const PIXEL_EFFECT_LABELS: Record<PixelEffectStyle, string> = {
   solid: 'Solid',
   fade: 'Fade',
+  breathe: 'Breathe',
+  gradient: 'Gradient',
   chase: 'Chase',
+  wave: 'Wave',
+  scanner: 'Scanner',
+  comet: 'Comet',
   rainbow: 'Rainbow',
   sparkle: 'Sparkle',
+  twinkle: 'Twinkle',
+  rain: 'Rain',
+  fire: 'Fire',
+  strobe: 'Strobe',
   vu: 'VU meter'
 }
 
@@ -666,7 +763,90 @@ export interface PixelTest {
 export interface PixelLive {
   test: PixelTest | null
   lyrics: LyricsLive | null
-  effect: PixelEffect | null
+  /** Effects running now, each on its own devices (none share a device). */
+  effects: PixelEffect[]
+  wall: WallShow | null
+}
+
+/**
+ * What the wall extras are showing, over any lyrics. A countdown runs to endsAt
+ * (the desktop computer's clock) or, while paused, holds leftMs.
+ */
+export type WallShow =
+  | { kind: 'message'; text: string }
+  | { kind: 'clock' }
+  | { kind: 'countdown'; endsAt: number | null; leftMs: number }
+  | { kind: 'scoreboard' }
+  | { kind: 'loop' }
+
+export interface WallTeam {
+  name: string
+  /** #rrggbb */
+  color: string
+  score: number
+}
+
+export interface WallSettings {
+  /** Saved messages, one tap to show. */
+  messages: string[]
+  /** The walk-in loop's messages, shown in turn. */
+  loop: string[]
+  /** Seconds per loop message (longer when one has to scroll). */
+  loopSec: number
+  clock24: boolean
+  /** Text color, or the running effect's first color on the wall (e.g. the team color). */
+  color: string
+  colorFrom: 'set' | 'effect'
+  /** Pixels per second for messages too long to fit. */
+  scrollSpeed: number
+  /** The scoreboard, kept between sessions (color war runs for days). */
+  teams: WallTeam[]
+}
+
+export interface FreeShowSettings {
+  /** Following: ask FreeShow for the live slide about twice a second. */
+  enabled: boolean
+  /** The FreeShow computer, e.g. 192.168.1.20 (127.0.0.1 when it's this one). */
+  host: string
+  /** FreeShow's REST API port: its WebSocket port + 1 (5506 by default). */
+  port: number
+  /** FreeShow's API password, if one is set there. */
+  key: string
+}
+
+export const DEFAULT_FREESHOW: FreeShowSettings = { enabled: false, host: '127.0.0.1', port: 5506, key: '' }
+
+/** How following FreeShow is going, for the Lyrics panel. */
+export interface FreeShowStatus {
+  enabled: boolean
+  /** Reached FreeShow on the last try. */
+  connected: boolean
+  error: string | null
+  /** The live slide's text ('' when the output is clear). */
+  text: string
+}
+
+export const DEFAULT_WALL: WallSettings = {
+  messages: ['Welcome!', 'Lights out in 5 minutes'],
+  loop: ['Welcome!'],
+  loopSec: 6,
+  clock24: false,
+  color: '#ffffff',
+  colorFrom: 'set',
+  scrollSpeed: 24,
+  teams: [
+    { name: 'Red', color: '#ff1030', score: 0 },
+    { name: 'Blue', color: '#1060ff', score: 0 }
+  ]
+}
+
+/** m:ss, or h:mm:ss from an hour up; whole seconds, rounded up so 0:00 is the end. */
+export function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const sec = String(total % 60).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
 }
 
 /** Everything that can drive the pixel engine (the desktop window, the Lights window, later the tablet and cues). */
@@ -680,10 +860,27 @@ export type PixelCommand =
   /** Dark while keeping the place; toggles without a value. */
   | { type: 'lyricsBlank'; blank?: boolean }
   | { type: 'lyricsStop' }
-  /** Run an effect (replacing the one running), or stop it with null. */
-  | { type: 'effect'; effect: PixelEffect | null }
-  /** Recolor the running effect; with none running, start fallback. */
-  | { type: 'effectColors'; colors: string[]; fallback?: PixelEffect }
+  /** The slide FreeShow has live (main sends it while following FreeShow); null stops following. */
+  | { type: 'freeshowText'; text: string | null }
+  /**
+   * Run an effect on its devices (taking them from any other effect), or with null
+   * stop effects on deviceIds (empty or left out: every device).
+   */
+  | { type: 'effect'; effect: PixelEffect | null; deviceIds?: string[] }
+  /** Recolor the effects on deviceIds (empty or left out: all of them); with none running there, start fallback. */
+  | { type: 'effectColors'; colors: string[]; fallback?: PixelEffect; deviceIds?: string[] }
+  | WallCommand
+
+/** The wall extras: what the tablet, Companion and actions may send. */
+export type WallCommand =
+  | { type: 'wallMessage'; text: string }
+  | { type: 'wallShow'; kind: 'clock' | 'scoreboard' | 'loop' }
+  /** Start a countdown from sec. */
+  | { type: 'wallCountdown'; sec: number }
+  | { type: 'wallCountdownPause' }
+  /** Add (or take off) time on the countdown showing. */
+  | { type: 'wallCountdownAdd'; sec: number }
+  | { type: 'wallClear' }
 
 /** The lyrics part of PixelCommand: what the remote, Companion, MIDI and actions may send. */
 export type LyricsCommand = Extract<PixelCommand, { type: 'lyricsLoad' | 'lyricsStep' | 'lyricsBlank' | 'lyricsStop' }>
@@ -740,6 +937,9 @@ export interface IntegrationSettings {
     palettes: PixelPalette[]
   }
   lyrics: LyricsSettings
+  wall: WallSettings
+  /** Show the slide FreeShow has live on the lyric walls (its API, Settings → Connections in FreeShow). */
+  freeshow: FreeShowSettings
   spotify: {
     /** From the user's own app at developer.spotify.com. */
     clientId: string
@@ -995,6 +1195,10 @@ export type RemoteCommand =
   | { type: 'cueStep'; delta: number }
   /** Lyrics on the pixel walls; main hands these to the desktop window's pixel engine. */
   | { type: 'lyrics'; cmd: LyricsCommand }
+  /** Wall extras; main hands these to the desktop window's pixel engine. */
+  | { type: 'wall'; cmd: WallCommand }
+  /** Scoreboard: add delta to a team (0-based), or set its score; team null sets every team. */
+  | { type: 'score'; team: number | null; delta?: number; set?: number }
 
 /** WebSocket messages, server to client. */
 export type ServerMessage =
@@ -1002,6 +1206,8 @@ export type ServerMessage =
   | { type: 'playback'; playback: PlaybackState }
   /** What's on the lyric wall now (null: nothing). */
   | { type: 'lyrics'; live: LyricsLive | null }
+  /** leftMs: a countdown's time left when this was sent, so tablets needn't share the desktop's clock. */
+  | { type: 'wall'; live: WallShow | null; leftMs?: number }
 
 /** WebSocket messages, client to server. */
 export type ClientMessage =
@@ -1176,6 +1382,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     flashSafe: { enabled: false, rampMs: 1000 },
     pixels: { simulate: false, palettes: DEFAULT_PIXEL_PALETTES },
     lyrics: DEFAULT_LYRICS,
+    wall: DEFAULT_WALL,
+    freeshow: DEFAULT_FREESHOW,
     spotify: { clientId: '', deviceId: '' }
   }
 }

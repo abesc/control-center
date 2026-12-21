@@ -343,6 +343,26 @@ interface Bus {
  * master volume to the main output device. Previews (alt-click) go to a
  * separate cue output, for example headphones, through the cue volume.
  */
+export interface OutputInfo {
+  sampleRate: number
+  state: AudioContextState
+  latencyMs: number
+  /** Times the output ran dry (a click or gap) since the app opened; null when the browser can't tell. */
+  underruns: number | null
+}
+
+/** The rate an output device is running at right now: a throwaway context opened on it. */
+export async function deviceRate(deviceId: string): Promise<number | null> {
+  try {
+    const ctx = new AudioContext(deviceId ? ({ sinkId: deviceId } as AudioContextOptions) : undefined)
+    const rate = ctx.sampleRate
+    await ctx.close()
+    return rate
+  } catch {
+    return null
+  }
+}
+
 export class AudioEngine {
   private buses: Record<Output, Bus>
   private boardGains = new Map<string, GainNode>()
@@ -514,6 +534,21 @@ export class AudioEngine {
 
   // ---- routing ---------------------------------------------------------------
 
+  /**
+   * How an output is running, for Settings: the rate the app decodes and mixes at
+   * (fixed when the app opens, from the device's rate then), and dropouts so far.
+   */
+  outputInfo(output: Output): OutputInfo {
+    const ctx = this.buses[output].ctx as SinkContext & { playbackStats?: { underrunEvents: number; underrunDuration: number } }
+    let underruns: number | null = null
+    try {
+      underruns = ctx.playbackStats?.underrunEvents ?? null
+    } catch {
+      /* not available in this Chromium */
+    }
+    return { sampleRate: ctx.sampleRate, state: ctx.state, latencyMs: Math.round(((ctx.baseLatency ?? 0) + (ctx.outputLatency ?? 0)) * 1000), underruns }
+  }
+
   async setDevice(output: Output, deviceId: string): Promise<void> {
     const ctx = this.buses[output].ctx
     if (!ctx.setSinkId) return
@@ -612,7 +647,7 @@ export class AudioEngine {
 
   /** Decode short sounds ahead of time so the first click is instant. */
   async preload(tiles: Tile[]): Promise<void> {
-    const queue = tiles.filter((t) => t.size <= BUFFER_MAX_BYTES && !this.buffers.has(this.bufferKey(t)))
+    const queue = tiles.filter((t) => t.boardId === undefined && !t.missing && t.size <= BUFFER_MAX_BYTES && !this.buffers.has(this.bufferKey(t)))
     const worker = async (): Promise<void> => {
       for (let t = queue.shift(); t; t = queue.shift()) await this.load(t).catch(() => {})
     }
@@ -728,6 +763,12 @@ export class AudioEngine {
   /** Where a preview is in the file right now (finer than the polled playback state); null when it isn't playing. */
   previewPosition(tileId: string): number | null {
     return this.voicesFor(tileId, 'cue')[0]?.positionSec ?? null
+  }
+
+  /** Where a tile is in its file on the room output (its newest voice); null when it isn't playing there. */
+  mainPosition(tileId: string): number | null {
+    const v = this.voicesFor(tileId, 'main').at(-1)
+    return v ? v.positionSec : null
   }
 
   /** Now-playing controls act on the room output. */

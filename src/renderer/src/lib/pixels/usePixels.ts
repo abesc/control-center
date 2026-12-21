@@ -14,9 +14,10 @@ export function usePixelEngine(api: DesktopApi, state: AppState | null, audio: A
   const safe = state?.settings.integrations.flashSafe
   const songs = state?.songs
   const lyrics = state?.settings.integrations.lyrics
+  const wall = state?.settings.integrations.wall
   useEffect(() => {
-    if (wled && safe && songs && lyrics) engine.configure(wled, safe, songs, lyrics)
-  }, [engine, wled, safe, songs, lyrics])
+    if (wled && safe && songs && lyrics) engine.configure(wled, safe, songs, lyrics, wall)
+  }, [engine, wled, safe, songs, lyrics, wall])
   useEffect(() => () => engine.close(), [engine])
   // The popped-out Lights window drives this engine from afar.
   useEffect(() => {

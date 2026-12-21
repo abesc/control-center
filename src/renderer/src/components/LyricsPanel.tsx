@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { type AppState, type LyricsSettings, type PixelFontId, type Song } from '@shared/types'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { boardOf } from '@shared/paths'
+import { type AppState, type FreeShowSettings, type FreeShowStatus, type LyricsSettings, type PixelFontId, type Song, DEFAULT_FREESHOW } from '@shared/types'
 import type { DesktopApi } from '../../../preload/api'
 import type { PixelControl } from '@/lib/pixels/engine'
 import { PIXEL_FONTS } from '@/lib/pixels/fonts.generated'
@@ -10,6 +11,93 @@ import { TextInput } from './Field'
 import { PixelPreview } from './PixelPreview'
 
 const sel = 'rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs'
+const btn = 'rounded-md bg-slate-800 px-2 py-1 text-xs hover:bg-slate-700 disabled:opacity-40'
+
+/** Playing a song's track for tap timing: on the cue output, from the top. Only the main window has audio. */
+export interface TrackControl {
+  play(tileId: string): void
+  /** Where the track is in its file, in seconds; null when it isn't playing. */
+  position(tileId: string): number | null
+  stop(tileId: string): void
+}
+export const TrackContext = createContext<TrackControl | null>(null)
+
+/** m:ss.s */
+function clock(sec: number): string {
+  const m = Math.floor(sec / 60)
+  return `${m}:${(sec - m * 60).toFixed(1).padStart(4, '0')}`
+}
+
+/** Tap timing in progress: the times so far and the line the next tap starts. */
+interface Tapping {
+  songId: string
+  tileId: string
+  times: (number | null)[]
+  endSec: number | null
+  next: number
+  started: boolean
+}
+
+/** Follow FreeShow: a toggle with its status, and where to find FreeShow. */
+function FreeShowControl({ state, api }: { state: AppState; api: DesktopApi }) {
+  const fs = state.settings.integrations.freeshow ?? DEFAULT_FREESHOW
+  const [status, setStatus] = useState<FreeShowStatus | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    void api.freeshowStatus().then(setStatus)
+    return api.onFreeShowStatus(setStatus)
+  }, [api])
+  const set = (patch: Partial<FreeShowSettings>): void =>
+    void api.updateSettings({ integrations: { ...state.settings.integrations, freeshow: { ...fs, ...patch } } })
+  const on = fs.enabled
+  const dot = !on ? 'bg-slate-600' : status?.connected ? 'bg-emerald-400' : 'bg-amber-400'
+  const tip = !on
+    ? 'Show the slide FreeShow has live on the walls'
+    : status?.connected
+      ? status.text
+        ? `FreeShow is showing: ${status.text}`
+        : 'Connected; FreeShow’s output is clear'
+      : (status?.error ?? 'Connecting to FreeShow…')
+  return (
+    <div className="relative">
+      <div className="flex gap-1">
+        <button
+          onClick={() => set({ enabled: !on })}
+          className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-xs ${on ? 'bg-emerald-800 text-white hover:bg-emerald-700' : 'bg-slate-800 hover:bg-slate-700'}`}
+          title={tip}
+          aria-pressed={on}
+        >
+          <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
+          <span className="truncate">{on ? (status?.connected ? (status.text ? status.text : 'FreeShow: clear') : status?.error ? 'FreeShow: not reachable' : 'FreeShow…') : 'Follow FreeShow'}</span>
+        </button>
+        <button onClick={() => setOpen((x) => !x)} className={btn} title="Where FreeShow is" aria-label="FreeShow connection" aria-expanded={open}>
+          ⚙
+        </button>
+      </div>
+      {open && (
+        <div className="absolute bottom-full left-0 z-20 mb-1 w-72 space-y-2 rounded-lg border border-slate-700 bg-slate-900 p-3 text-xs shadow-xl">
+          <p className="text-slate-400">
+            Shows the slide FreeShow has live, under any song you put up. In FreeShow: Settings → Connections → turn on the API.
+          </p>
+          <label className="flex items-center gap-2">
+            <span className="w-16 text-slate-400">Computer</span>
+            <TextInput value={fs.host} onCommit={(host) => set({ host: host.trim() })} className={`${sel} min-w-0 flex-1`} placeholder="192.168.1.20" aria-label="FreeShow computer" />
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="w-16 text-slate-400">Port</span>
+            <TextInput value={String(fs.port)} onCommit={(v) => set({ port: Number(v) || 5506 })} className={`${sel} w-20`} aria-label="FreeShow API port" />
+            <span className="text-slate-500">REST, 5506 by default</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="w-16 text-slate-400">Password</span>
+            <TextInput value={fs.key} onCommit={(key) => set({ key })} className={`${sel} min-w-0 flex-1`} placeholder="only if set in FreeShow" aria-label="FreeShow API password" />
+          </label>
+          {on && <p className={status?.connected ? 'text-emerald-400' : 'text-amber-300'}>{tip}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** Lyrics paste: each line a step, a blank line a dark step, runs of blank lines kept to one. */
 function parseLyrics(text: string): string[] {
@@ -62,6 +150,73 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
     void api.updateSettings({ integrations: { ...state.settings.integrations, lyrics: { ...lyrics, ...patch } } })
   const subscribe = useCallback((cb: (f: Map<string, Uint8Array> | null) => void) => engine.subscribe(cb), [engine])
 
+  // ---- tap to time ----
+  const track = useContext(TrackContext)
+  const [tap, setTap] = useState<Tapping | null>(null)
+  const tapRef = useRef(tap)
+  tapRef.current = tap
+  const songsRef = useRef(songs)
+  songsRef.current = songs
+  const round = (sec: number): number => Math.round(sec * 1000) / 1000
+  const startTap = (): void => {
+    if (!song?.tileId || !track) return
+    track.play(song.tileId)
+    engine.command({ type: 'lyricsLoad', songId: song.id, index: -1 })
+    setTap({ songId: song.id, tileId: song.tileId, times: song.lines.map(() => null), endSec: null, next: 0, started: false })
+  }
+  const finishTap = (t: Tapping, save: boolean): void => {
+    track?.stop(t.tileId)
+    if (save && (t.times.some((x) => x !== null) || t.endSec !== null)) void api.updateSong(t.songId, { times: t.times, endSec: t.endSec, follow: true })
+    engine.command({ type: 'lyricsStop' })
+    setTap(null)
+  }
+  const tapNow = (): void => {
+    const t = tapRef.current
+    const pos = t && track?.position(t.tileId)
+    if (!t || pos == null) return
+    const count = songsRef.current.find((x) => x.id === t.songId)?.lines.length ?? 0
+    if (t.next >= count) return finishTap({ ...t, endSec: round(pos) }, true)
+    const times = [...t.times]
+    times[t.next] = round(pos)
+    engine.command({ type: 'lyricsLoad', songId: t.songId, index: t.next })
+    setTap({ ...t, times, next: t.next + 1 })
+  }
+  const undoTap = (): void => {
+    const t = tapRef.current
+    if (!t || t.next === 0) return
+    const times = [...t.times]
+    times[t.next - 1] = null
+    engine.command({ type: 'lyricsLoad', songId: t.songId, index: t.next - 2 })
+    setTap({ ...t, times, next: t.next - 1 })
+  }
+  // While tapping: redraw the clock, and save when the track ends (or Stop All cuts it).
+  const [, setFrame] = useState(0)
+  useEffect(() => {
+    if (!tap) return
+    const t = setInterval(() => {
+      const cur = tapRef.current
+      if (!cur || !track) return
+      const pos = track.position(cur.tileId)
+      if (pos !== null && !cur.started) setTap({ ...cur, started: true })
+      else if (pos === null && cur.started) finishTap(cur, true)
+      setFrame((n) => n + 1)
+    }, 100)
+    return () => clearInterval(t)
+  }, [!!tap])
+  // Leaving the panel mid-tap keeps what was tapped.
+  useEffect(() => () => void (tapRef.current && finishTap(tapRef.current, true)), [])
+  const shift = (by: number): void => {
+    if (!song?.times) return
+    void api.updateSong(song.id, {
+      times: song.times.map((t) => (t === null ? null : Math.max(0, round(t + by)))),
+      endSec: song.endSec == null ? song.endSec : Math.max(0, round(song.endSec + by))
+    })
+  }
+  const trackTiles = Object.values(state.tiles)
+    .filter((t) => !t.missing && t.boardId === undefined && t.actions.some((a) => a.type === 'audio'))
+    .map((t) => ({ id: t.id, label: `${t.title} · ${state.boards.find((b) => b.id === boardOf(t))?.label ?? boardOf(t)}` }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+
   // Follow the song that's live, e.g. when another window put it up.
   useEffect(() => {
     if (live?.songId) setSelectedId(live.songId)
@@ -75,11 +230,20 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
   const blank = (): void => engine.command({ type: 'lyricsBlank' })
 
   // ← → B while this view is showing, ahead of the app's own hotkeys.
-  const keys = useRef({ step, blank })
-  keys.current = { step, blank }
+  const keys = useRef({ step, blank, tapNow, undoTap })
+  keys.current = { step, blank, tapNow, undoTap }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
+      if (tapRef.current) {
+        // Tapping: Space or → starts the next line, ← takes the last tap back.
+        if (e.code === 'Space' || e.code === 'ArrowRight' || e.code === 'ArrowDown') keys.current.tapNow()
+        else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') keys.current.undoTap()
+        else return
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
       if (e.code === 'ArrowRight' || e.code === 'ArrowDown') keys.current.step(1)
       else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') keys.current.step(-1)
       else if (e.code === 'KeyB') keys.current.blank()
@@ -112,6 +276,9 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
   }
 
   const isLive = !!live && live.songId === song?.id
+  const tapping = tap && tap.songId === song?.id ? tap : null
+  const timedCount = song?.times?.filter((t) => typeof t === 'number').length ?? 0
+  const stale = !!song?.times && song.times.length !== song.lines.length
 
   return (
     <div className={`flex min-h-0 gap-3 px-4 py-3 ${fill ? 'flex-1' : 'h-[17.5rem]'}`}>
@@ -138,6 +305,7 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
         <button onClick={() => void addSong()} className="rounded-md bg-slate-800 px-2 py-1 text-xs hover:bg-slate-700">
           + New song
         </button>
+        <FreeShowControl state={state} api={api} />
       </div>
 
       {/* The song: its steps, or its text while editing */}
@@ -170,6 +338,71 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
                 {editing ? 'Done' : 'Edit lyrics'}
               </button>
             </div>
+            {!editing && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <select
+                  value={song.tileId ?? ''}
+                  onChange={(e) => void api.updateSong(song.id, { tileId: e.target.value || undefined })}
+                  className={`${sel} w-40 min-w-0 shrink`}
+                  aria-label="Track"
+                  title="The tile that plays this song's track: tap to time along with it, and timed lines follow it"
+                  disabled={!!tapping}
+                >
+                  <option value="">No track</option>
+                  {trackTiles.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+                {tapping ? (
+                  <>
+                    <span className="min-w-0 flex-1 truncate font-semibold text-rose-300">
+                      ⏺ {tapping.started ? clock(track?.position(tapping.tileId) ?? 0) : 'starting…'} · tap at each line's start (Space / →, ← undoes)
+                    </span>
+                    <button onClick={() => finishTap(tapping, true)} className={`${btn} bg-sky-700 text-white hover:bg-sky-600`}>
+                      Save
+                    </button>
+                    <button onClick={() => finishTap(tapping, false)} className={btn}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {timedCount > 0 ? (
+                      <>
+                        <label className="flex shrink-0 items-center gap-1" title="Whenever the track plays, its lines go up at their times. Stepping by hand takes over for that play.">
+                          <input type="checkbox" checked={song.follow !== false} onChange={(e) => void api.updateSong(song.id, { follow: e.target.checked })} className="accent-sky-400" />
+                          Lines follow the track
+                        </label>
+                        <span className={`min-w-0 flex-1 truncate ${stale ? 'text-amber-300' : 'text-slate-500'}`}>
+                          {stale ? 'lyrics changed since timing: re-tap' : `${timedCount} of ${song.lines.length} timed`}
+                        </span>
+                        <button onClick={() => shift(-0.1)} className={btn} title="All lines 0.1 s earlier (taps tend to be late)">
+                          −0.1 s
+                        </button>
+                        <button onClick={() => shift(0.1)} className={btn} title="All lines 0.1 s later">
+                          +0.1 s
+                        </button>
+                        <button onClick={() => confirm('Clear this song’s timing?') && void api.updateSong(song.id, { times: undefined, endSec: undefined })} className={btn}>
+                          Clear
+                        </button>
+                      </>
+                    ) : (
+                      <span className="min-w-0 flex-1 truncate text-slate-500">{song.tileId ? 'Tap along once, and the lines follow the track after that.' : 'Pick the track to time the lines.'}</span>
+                    )}
+                    <button
+                      onClick={startTap}
+                      disabled={!song.tileId || !track || !song.lines.length}
+                      className={`${btn} shrink-0`}
+                      title={track ? 'Play the track (on the cue output) and tap at the start of each line' : 'Tap timing works in the main window, where the sounds play'}
+                    >
+                      ⏺ {timedCount ? 'Re-tap' : 'Tap to time'}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
             {editing ? (
               <>
                 <LyricsText value={song.lines.join('\n')} onCommit={(text) => void api.updateSong(song.id, { lines: parseLyrics(text) })} />
@@ -197,6 +430,8 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
                   const current = isLive && live!.index === i
                   const next = isLive && live!.index + 1 === i
                   const shown = cleanLine(text, lyrics.keepMarks)
+                  const at = i < 0 ? null : i >= song.lines.length ? (tapping ? tapping.endSec : song.endSec) : ((tapping ? tapping.times : song.times)?.[i] ?? null)
+                  const tapNext = !!tapping && i === tapping.next
                   return (
                     <li key={i} data-current={current}>
                       <button
@@ -214,6 +449,8 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
                           {text || '(dark)'}
                         </span>
                         {current && live!.blank && <span className="shrink-0 text-[10px] font-semibold">BLANK</span>}
+                        {tapNext && <span className="shrink-0 text-[10px] font-semibold text-rose-300">NEXT TAP</span>}
+                        {at != null && <span className="shrink-0 text-[10px] tabular-nums text-slate-400">{clock(at)}</span>}
                       </button>
                     </li>
                   )
@@ -231,6 +468,16 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
         <div className="h-20 shrink-0 overflow-hidden rounded-lg ring-1 ring-slate-800">
           <PixelPreview devices={shownWalls} subscribe={subscribe} labels={false} complete={engine.complete} />
         </div>
+        {tapping ? (
+          <div className="flex gap-1.5">
+            <button onClick={undoTap} disabled={!tapping.next} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700 disabled:opacity-40" title="Take the last tap back (←)">
+              ↶
+            </button>
+            <button onClick={tapNow} disabled={!tapping.started} className="flex-1 rounded-md bg-rose-600 py-1.5 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-40" title="Tap as each line starts (Space or →)">
+              {tapping.next < (songs.find((x) => x.id === tapping.songId)?.lines.length ?? 0) ? `Tap: line ${tapping.next + 1}` : 'Tap: end (dark)'}
+            </button>
+          </div>
+        ) : (
         <div className="flex gap-1.5">
           <button onClick={() => step(-1)} disabled={!live} className="flex-1 rounded-md bg-slate-800 py-1.5 text-sm hover:bg-slate-700 disabled:opacity-40" title="Previous line (←)">
             ◀ Back
@@ -248,6 +495,7 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
             Next ▶
           </button>
         </div>
+        )}
         <div className="flex h-4 items-center gap-1.5 text-xs text-slate-400">
           {live ? (
             <>

@@ -214,3 +214,98 @@ export function drawLyric(out: Uint8Array, wall: PixelLayout, lay: LyricLayout, 
     }
   }
 }
+
+/** How long a laid-out line takes to scroll through once, holds included; 0 when it fits. */
+export function scrollCycleMs(lay: LyricLayout, wall: PixelLayout, speed: number): number {
+  if (!lay.scroll) return 0
+  const travel = Math.max(0, ...lay.lines.map((l) => l.strip.cols.length)) - wall.width
+  return SCROLL_HOLD_MS * 2 + (travel / Math.max(4, speed)) * 1000
+}
+
+function blit(out: Uint8Array, W: number, H: number, strip: TextStrip, x0: number, y0: number, rgb: [number, number, number], clipFrom = 0, clipTo = W): void {
+  for (let c = 0; c < strip.cols.length; c++) {
+    const x = x0 + c
+    if (x < Math.max(0, clipFrom) || x >= Math.min(W, clipTo)) continue
+    const bits = strip.cols[c]
+    for (let r = 0; r < strip.height; r++) {
+      const y = y0 + r
+      if (!((bits >> r) & 1) || y < 0 || y >= H) continue
+      const i = (y * W + x) * 3
+      out[i] = rgb[0]
+      out[i + 1] = rgb[1]
+      out[i + 2] = rgb[2]
+    }
+  }
+}
+
+export interface ScoreCell {
+  team: number
+  /** Left edge and width of the team's column, top and height of its row. */
+  x: number
+  y: number
+  w: number
+  h: number
+  strip: TextStrip
+  /** False when the score is wider than its column (its edges get cut off). */
+  fits: boolean
+  bar: boolean
+}
+
+/**
+ * Where each team's score goes: one column per team, or, with 4 or more teams on a wall
+ * tall enough for two rows of the small font, two rows (top row first, the longer one),
+ * so each column is wide enough for two digits.
+ */
+export function scoreboardLayout(
+  wall: PixelLayout,
+  teams: { score: number }[],
+  fonts: { big: keyof typeof PIXEL_FONTS; small: keyof typeof PIXEL_FONTS }
+): ScoreCell[] {
+  const W = wall.width
+  const H = wall.kind === 'matrix' ? wall.height : 1
+  const n = teams.length
+  if (!n) return []
+  const twoRows = n >= 4 && Math.floor(H / 2) >= drawText(['8'], fonts.small).height
+  const top = twoRows ? Math.ceil(n / 2) : n
+  const rows = twoRows ? [teams.slice(0, top), teams.slice(top)] : [teams]
+  const cw = Math.floor(W / top)
+  const rh = twoRows ? Math.floor(H / 2) : H
+  const cells: ScoreCell[] = []
+  rows.forEach((row, r) => {
+    const pad = Math.floor((W - cw * row.length) / 2)
+    row.forEach((t, i) => {
+      const digits = String(Math.round(t.score)).split('')
+      let strip = drawText(digits, fonts.big)
+      if (strip.cols.length > cw - 1 || strip.height > rh) strip = drawText(digits, fonts.small)
+      cells.push({
+        team: r * top + i,
+        x: pad + i * cw,
+        y: r * rh,
+        w: cw,
+        h: rh,
+        strip,
+        fits: strip.cols.length <= Math.max(1, cw - 1) && strip.height <= rh,
+        bar: strip.height <= rh - 2
+      })
+    })
+  })
+  return cells
+}
+
+/** The scoreboard: each team's score in its color, with a line under it when there's room. */
+export function drawScoreboard(
+  out: Uint8Array,
+  wall: PixelLayout,
+  teams: { color: string; score: number }[],
+  fonts: { big: keyof typeof PIXEL_FONTS; small: keyof typeof PIXEL_FONTS },
+  hex: (c: string) => [number, number, number]
+): void {
+  const W = wall.width
+  const H = wall.kind === 'matrix' ? wall.height : 1
+  for (const c of scoreboardLayout(wall, teams, fonts)) {
+    const rgb = hex(teams[c.team].color)
+    const room = c.bar ? c.h - 2 : c.h
+    blit(out, W, H, c.strip, c.x + Math.floor((c.w - c.strip.cols.length) / 2), c.y + Math.max(0, Math.floor((room - c.strip.height) / 2)), rgb, c.x, c.x + c.w)
+    if (c.bar) for (let x = c.x + 1; x < c.x + c.w - 1; x++) blit(out, W, H, { cols: [1], height: 1 }, x, c.y + c.h - 1, rgb)
+  }
+}

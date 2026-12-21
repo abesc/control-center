@@ -3,8 +3,9 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, PixelCommand, PixelLive, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, Song, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, PixelCommand, PixelLive, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, ServerMessage, Song, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
+import { FreeShowFollower } from './integrations/freeshow'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
 import { downloadFreesound, searchFreesound, soundCredit, soundFileName } from './freesound'
@@ -32,6 +33,8 @@ const imagesDir = join(app.getPath('userData'), 'images')
 const store = new Store(storeFile(app.getPath('userData')))
 const places = WindowPlaces.in(app.getPath('userData'))
 const library = new Library(store)
+// Coming back to the app (say from the Finder, after deleting sounds): make sure every tile's file is still there.
+app.on('browser-window-focus', () => library.recheck())
 let playback: PlaybackState = {}
 let win: BrowserWindow | null = null
 /** The pixel preview popped out into its own window, e.g. for a second screen. */
@@ -52,17 +55,33 @@ const integrations = new Integrations(store, reportError, (status) => {
 }, { command: pixelCommand, live: () => pixelLive })
 
 /** What the pixel engine last reported as live, for the remote and scene capture. */
-let pixelLive: PixelLive = { test: null, lyrics: null, effect: null }
+let pixelLive: PixelLive = { test: null, lyrics: null, effects: [], wall: null }
+
+/** What tablets get about the wall: a countdown as time left, since their clocks may differ. */
+function wallMessage(): Extract<ServerMessage, { type: 'wall' }> {
+  const w = pixelLive.wall
+  return w?.kind === 'countdown' ? { type: 'wall', live: w, leftMs: w.endsAt !== null ? Math.max(0, w.endsAt - Date.now()) : w.leftMs } : { type: 'wall', live: w }
+}
 
 /** Lyrics and effects run in the desktop window's pixel engine, like the Lights window's commands. */
 function pixelCommand(cmd: PixelCommand): void {
   win?.webContents.send('pixels:control', { type: 'command', cmd })
 }
 
-/** The state remote clients see: the same, minus the password. */
+/** Following FreeShow: its live slide goes to the desktop window's pixel engine. */
+const freeshow = new FreeShowFollower(
+  (text) => pixelCommand({ type: 'freeshowText', text }),
+  (status) => {
+    win?.webContents.send('freeshow:status', status)
+    lightsWin?.webContents.send('freeshow:status', status)
+  }
+)
+
+/** The state remote clients see: the same, minus the passwords. */
 function remoteState(): AppState {
   const state = store.snapshot(remote.urls())
-  return { ...state, settings: { ...state.settings, remote: { ...state.settings.remote, password: '' } } }
+  const ints = { ...state.settings.integrations, freeshow: { ...state.settings.integrations.freeshow, key: '' } }
+  return { ...state, settings: { ...state.settings, remote: { ...state.settings.remote, password: '' }, integrations: ints } }
 }
 
 const remote = new RemoteServer({
@@ -73,6 +92,7 @@ const remote = new RemoteServer({
   getState: remoteState,
   getPlayback: () => playback,
   getLyrics: () => pixelLive.lyrics,
+  getWall: wallMessage,
   command: (cmd) => sendCommand(cmd),
   setMasterVolume: (volume) => store.updateSettings({ masterVolume: volume }),
   setBoardVolume: (boardId, volume) => store.updateBoard(boardId, { volume })
@@ -80,14 +100,26 @@ const remote = new RemoteServer({
 
 function sendCommand(cmd: RemoteCommand): void {
   // Audio plays in the desktop window, so remote commands are forwarded there.
-  if (cmd.type === 'lyrics') pixelCommand(cmd.cmd)
+  if (cmd.type === 'lyrics' || cmd.type === 'wall') pixelCommand(cmd.cmd)
+  else if (cmd.type === 'score') {
+    try {
+      integrations.score(cmd.team, cmd.delta, cmd.set)
+    } catch (err) {
+      reportError(errorText(err))
+    }
+  }
   else win?.webContents.send('remote:command', cmd)
 }
 
 store.onChange(() => {
-  win?.webContents.send('state', store.snapshot(remote.urls()))
+  const state = store.snapshot(remote.urls())
+  win?.webContents.send('state', state)
+  // The popped-out Lights and preview windows show settings too (devices, wall, lyrics look).
+  lightsWin?.webContents.send('state', state)
+  pixelWin?.webContents.send('state', state)
   remote.broadcast({ type: 'state', state: remoteState() })
   integrations.applySettings(store.settings)
+  freeshow.apply(store.settings.integrations.freeshow)
 })
 
 async function applyRemoteSettings(): Promise<void> {
@@ -121,6 +153,9 @@ function createWindow(): void {
   win.on('close', () => (places.quitting = true))
   // Bring back the windows that were popped out when the app last quit.
   win.webContents.once('did-finish-load', () => {
+    // A reloaded window starts with an empty pixel engine: give it FreeShow's slide again.
+    const fs = freeshow.getStatus()
+    if (fs.enabled && fs.text) pixelCommand({ type: 'freeshowText', text: fs.text })
     if (places.wasOpen('lights')) openLightsWindow()
     if (places.wasOpen('pixels')) openPixelWindow()
   })
@@ -358,9 +393,10 @@ function registerIpc(): void {
   ipcMain.on('pixels:control', (_e, msg: unknown) => win?.webContents.send('pixels:control', msg))
   ipcMain.on('pixels:live', (_e, live: PixelLive) => {
     lightsWin?.webContents.send('pixels:live', live)
-    const was = pixelLive.lyrics
+    const was = pixelLive
     pixelLive = live
-    if (JSON.stringify(was) !== JSON.stringify(live.lyrics)) remote.broadcast({ type: 'lyrics', live: live.lyrics })
+    if (JSON.stringify(was.lyrics) !== JSON.stringify(live.lyrics)) remote.broadcast({ type: 'lyrics', live: live.lyrics })
+    if (JSON.stringify(was.wall) !== JSON.stringify(live.wall)) remote.broadcast(wallMessage())
   })
   ipcMain.handle('lights:popout', () => openLightsWindow())
   ipcMain.handle('lights:dock', () => {
@@ -370,6 +406,7 @@ function registerIpc(): void {
   // Stop All / Fade All keys pressed in another window.
   ipcMain.on('command:send', (_e, cmd: RemoteCommand) => sendCommand(cmd))
   ipcMain.handle('pixels:status', () => integrations.pixels.snapshot())
+  ipcMain.handle('freeshow:status', () => freeshow.getStatus())
   ipcMain.handle('pixels:popout', () => openPixelWindow())
   ipcMain.on('soundsync:frame', (_e, frame: SoundFrame) => integrations.sendSoundFrame(frame))
 
@@ -730,6 +767,7 @@ app.whenReady().then(async () => {
   registerIpc()
   createWindow()
   integrations.applySettings(store.settings)
+  freeshow.apply(store.settings.integrations.freeshow)
   await library.start(store.settings.libraryPath)
   await applyRemoteSettings()
   store.updateSettings({}) // publish remote URLs once the server is up

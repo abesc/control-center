@@ -168,11 +168,18 @@ interface Place {
 export class EffectRenderer {
   private readonly sparkles = new Map<string, { val: Float32Array; col: Uint8Array }>()
   private readonly peaks = new Map<string, number[]>()
+  /** Fire: heat per pixel along each strip or wall column, 0..1. */
+  private readonly heat = new Map<string, Float32Array>()
+  /** Rain: falling drops per device, as [column, position from the top, speed, color]. */
+  private readonly drops = new Map<string, number[][]>()
+  private strobeFlash = 0
   private lastBeats = 0
 
   reset(): void {
     this.sparkles.clear()
     this.peaks.clear()
+    this.heat.clear()
+    this.drops.clear()
   }
 
   render(e: PixelEffect, devices: PixelDevice[], tMs: number, dt: number, sound: SoundFollower): Map<string, Uint8Array> {
@@ -183,6 +190,7 @@ export class EffectRenderer {
     const bright = (e.brightness / 100) * env
     const newBeats = sound.beats - this.lastBeats
     this.lastBeats = sound.beats
+    this.strobeFlash = newBeats > 0 ? 1 : Math.max(0, this.strobeFlash - dt / 60)
     const beats = e.react === 'beat' ? sound.beats : 0
     const eased = e.react === 'beat' ? sound.beatsEased : 0
 
@@ -215,7 +223,167 @@ export class EffectRenderer {
         }
       }
 
+      /** Every pixel, with its column (or LED) and its row from the top (0 on strips). */
+      const each = (f: (i: number, x: number, y: number) => void): void => {
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) f(y * w + x, x, y)
+      }
+      /** A palette color around the cycle (the last blends back into the first). */
+      const cyclic = (k: number): Rgb => {
+        const x = mod(k, 1) * colors.length
+        const i = Math.floor(x)
+        return mix(colors[i % colors.length], colors[(i + 1) % colors.length], x - i)
+      }
+
       switch (e.style) {
+        case 'breathe': {
+          // Slow in and out; each breath in the next color.
+          const period = 4 / e.speed
+          const phase = t / period + eased
+          const k = 0.5 - 0.5 * Math.cos(2 * Math.PI * phase)
+          const c = colors[mod(Math.floor(phase), colors.length)]
+          columns(() => [c, 0.08 + 0.92 * k * k])
+          break
+        }
+        case 'gradient': {
+          // The colors spread along the path, drifting slowly.
+          const shift = t * e.speed * 0.04 + eased * 0.1
+          columns((pos) => [cyclic(pos / Math.max(1, total) + shift), 1])
+          break
+        }
+        case 'wave': {
+          // Smooth bright and dark bands rolling along, each crest in the next color.
+          const length = Math.max(8, total / 3)
+          const phase = t * e.speed * 0.8 + eased * 0.5
+          columns((pos) => {
+            const u = pos / length - phase
+            return [colors[mod(Math.floor(u + 0.5), colors.length)], Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * u), 2)]
+          })
+          break
+        }
+        case 'scanner': {
+          // One light sweeping back and forth along the path, with a short tail; each sweep in the next color.
+          const pass = Math.max(0.4, total / (50 * e.speed))
+          const u = t / pass + eased
+          const sweep = Math.floor(u)
+          const f = u - sweep
+          const head = (sweep % 2 === 0 ? f : 1 - f) * (total - 1)
+          const tail = Math.max(3, total * 0.08)
+          const c = colors[mod(sweep, colors.length)]
+          columns((pos) => {
+            const d = Math.abs(pos - head)
+            return [c, d < tail ? Math.pow(1 - d / tail, 2) : 0]
+          })
+          break
+        }
+        case 'comet': {
+          // A bright head with a long fading tail, running the whole path; each lap in the next color.
+          const lap = Math.max(0.5, (total * 1.4) / (60 * e.speed))
+          const u = t / lap + eased * 0.25
+          const head = (u - Math.floor(u)) * total * 1.4
+          const tail = total * 0.4
+          const c = colors[mod(Math.floor(u), colors.length)]
+          columns((pos) => {
+            const d = head - pos
+            return [c, d >= 0 && d < tail ? Math.pow(1 - d / tail, 2.5) : 0]
+          })
+          break
+        }
+        case 'twinkle': {
+          // Gentle stars fading in and out over a dim glow of the first color.
+          let st = this.sparkles.get(p.d.id)
+          if (!st || st.val.length !== n) {
+            st = { val: new Float32Array(n), col: new Uint8Array(n) }
+            for (let i = 0; i < n; i++) st.val[i] = Math.random() * 2
+            for (let i = 0; i < n; i++) st.col[i] = Math.floor(Math.random() * colors.length)
+            this.sparkles.set(p.d.id, st)
+          }
+          // val runs 0..2: up to 1 is fading in, then fading out; parked above 2 until it's picked again.
+          const rate = (dt / 1000) * 0.9 * e.speed
+          const chance = ((0.12 * e.speed * dt) / 1000) * (e.react === 'level' ? 0.3 + 3 * sound.level : 1)
+          for (let i = 0; i < n; i++) {
+            if (st.val[i] >= 2) {
+              if (Math.random() < chance + (e.react === 'beat' && newBeats > 0 ? 0.05 : 0)) {
+                st.val[i] = 0
+                st.col[i] = Math.floor(Math.random() * colors.length)
+              }
+            } else st.val[i] = Math.min(2, st.val[i] + rate)
+            const v = st.val[i] >= 2 ? 0 : st.val[i] <= 1 ? st.val[i] : 2 - st.val[i]
+            const c = mix(colors[0], colors[st.col[i] % colors.length], v)
+            put(i, c, 0.06 + 0.94 * v * v)
+          }
+          break
+        }
+        case 'rain': {
+          // Drops falling: down each wall column, down each standing strip, with short trails.
+          let ds = this.drops.get(p.d.id)
+          if (!ds) {
+            ds = []
+            this.drops.set(p.d.id, ds)
+          }
+          const tall = h > 1 ? h : n
+          const lanes = h > 1 ? w : 1
+          const spawn = (((h > 1 ? lanes * 0.6 : 2.5) * e.speed * dt) / 1000) * (e.react === 'level' ? 0.3 + 3 * sound.level : 1) + (e.react === 'beat' && newBeats > 0 ? lanes * 0.3 : 0)
+          for (let k = spawn; k > 0; k--) if (Math.random() < Math.min(1, k)) ds.push([Math.floor(Math.random() * lanes), -1, (0.6 + Math.random() * 0.8) * tall * 0.9 * e.speed, Math.floor(Math.random() * colors.length)])
+          const trail = Math.max(2, tall * 0.25)
+          for (const d of ds) d[1] += (d[2] * dt) / 1000
+          this.drops.set(p.d.id, (ds = ds.filter((d) => d[1] - trail < tall)))
+          const level = new Float32Array(n)
+          const col = new Uint8Array(n)
+          for (const d of ds) {
+            for (let k = 0; k < trail; k++) {
+              const fromTop = Math.floor(d[1]) - k
+              if (fromTop < 0 || fromTop >= tall) continue
+              const i = h > 1 ? fromTop * w + d[0] : p.reversed ? fromTop : n - 1 - fromTop
+              const v = Math.pow(1 - k / trail, 1.5)
+              if (v > level[i]) {
+                level[i] = v
+                col[i] = d[3]
+              }
+            }
+          }
+          for (let i = 0; i < n; i++) put(i, colors[col[i] % colors.length], level[i])
+          break
+        }
+        case 'fire': {
+          // Flames rising: a heat simulation up each strip and each wall column (Fire2012-style), in fire colors.
+          const rows = h > 1 ? h : n
+          const lanes = h > 1 ? w : 1
+          let hs = this.heat.get(p.d.id)
+          if (!hs || hs.length !== rows * lanes) {
+            hs = new Float32Array(rows * lanes)
+            this.heat.set(p.d.id, hs)
+          }
+          const steps = Math.max(1, Math.round((dt / 16) * e.speed))
+          const sparkMore = e.react === 'level' ? 0.4 + 1.6 * sound.level : e.react === 'beat' ? 0.5 + sound.beat : 1
+          for (let s = 0; s < steps; s++) {
+            for (let lane = 0; lane < lanes; lane++) {
+              const base = lane * rows
+              // Cool every cell a little; taller fires cool less per cell.
+              for (let r = 0; r < rows; r++) hs[base + r] = Math.max(0, hs[base + r] - Math.random() * (2.2 / rows + 0.02))
+              // Heat drifts up and spreads.
+              for (let r = rows - 1; r >= 2; r--) hs[base + r] = (hs[base + r - 1] + hs[base + r - 2] * 2) / 3
+              // New sparks near the bottom.
+              if (Math.random() < 0.5 * sparkMore) {
+                const r = Math.floor(Math.random() * Math.min(3, rows))
+                hs[base + r] = Math.min(1, hs[base + r] + 0.6 + Math.random() * 0.4)
+              }
+            }
+          }
+          const heatColor = (v: number): Rgb => (v < 0.33 ? [v * 3 * 255, 0, 0] : v < 0.66 ? [255, (v - 0.33) * 3 * 200, 0] : [255, 200 + (v - 0.66) * 3 * 55, (v - 0.66) * 3 * 180])
+          each((i, x, y) => {
+            const lane = h > 1 ? x : 0
+            const r = h > 1 ? h - 1 - y : p.reversed ? n - 1 - i : i
+            put(i, heatColor(hs![lane * rows + r]), 1)
+          })
+          break
+        }
+        case 'strobe': {
+          // Short flashes, about 8 a second (or one on each beat). Flash-safe turns them into a slow glow.
+          const on = e.react === 'beat' ? this.strobeFlash > 0 : mod(t * 8 * e.speed, 1) < 0.25
+          const c = colors[mod(Math.floor(t * 8 * e.speed) + beats, colors.length)]
+          columns(() => [c, on ? 1 / Math.max(0.15, env) : 0])
+          break
+        }
         case 'solid': {
           const c = colors[mod(beats, colors.length)]
           columns(() => [c, 1])
