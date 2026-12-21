@@ -3,16 +3,19 @@ import {
   type LyricsLive,
   type LyricsSettings,
   type PixelCommand,
+  type PixelEffect,
   type PixelLayout,
   type PixelLive,
   type PixelTest,
   type Song,
+  type SoundFrame,
   type WledDevice,
   DEFAULT_LYRICS,
   pixelCount
 } from '@shared/types'
 import { renderTest } from './patterns'
 import { type LyricLayout, drawLyric, layoutLyric } from './text'
+import { EffectRenderer, SoundFollower, effectDevices, effectReacts, hexRgb, normalizeEffect } from './effects'
 
 const FRAME_MS = 25 // 40 fps
 /** Resend a still picture this often, well inside WLED's ~2.5 s realtime timeout. */
@@ -39,6 +42,8 @@ export interface PixelControl {
 interface Sink {
   send(frames: Record<string, Uint8Array>): void
   release(ids: string[]): void
+  /** The show's audio analysis, while an effect follows the music. */
+  sound?(cb: (frame: SoundFrame) => void): () => void
 }
 
 type PixelDevice = WledDevice & { pixels: PixelLayout }
@@ -46,7 +51,8 @@ type PixelDevice = WledDevice & { pixels: PixelLayout }
 /**
  * Draws pixel frames in the desktop window and sends them to main, which
  * streams them to WLED. Layers, top first: a test pattern (on the devices it
- * names), then lyrics (on the walls chosen for them).
+ * names, instead of everything else), then lyrics (on the walls chosen for
+ * them), over an effect (dimmed to the lyrics backdrop behind the words).
  *
  * Frames go out only when they change, or once a second while they hold still.
  * When nothing is drawn, nothing is sent, and the devices are handed back.
@@ -61,6 +67,11 @@ export class PixelEngine implements PixelControl {
   private lyricsSettings: LyricsSettings = DEFAULT_LYRICS
   private test: PixelTest | null = null
   private testStarted = 0
+  private effect: PixelEffect | null = null
+  private effectStarted = 0
+  private readonly effects = new EffectRenderer()
+  private readonly sound = new SoundFollower()
+  private soundOff: (() => void) | null = null
   private lyrics: LyricsLive | null = null
   /** When the wall last changed line, for scrolling and the fade. */
   private lyricStarted = 0
@@ -100,12 +111,13 @@ export class PixelEngine implements PixelControl {
     if (gone.length) this.handBack(gone)
     if (this.test?.deviceId && !next.some((d) => d.id === this.test!.deviceId)) this.test = null
     if (this.lyrics && !songs.some((s) => s.id === this.lyrics!.songId)) this.lyrics = null
+    this.listen()
     this.retarget(before)
     this.emitLive()
   }
 
   getLive(): PixelLive {
-    return { test: this.test, lyrics: this.lyrics }
+    return { test: this.test, lyrics: this.lyrics, effect: this.effect }
   }
 
   onLive(cb: (live: PixelLive) => void): () => void {
@@ -123,6 +135,7 @@ export class PixelEngine implements PixelControl {
       case 'handBack':
         this.test = null
         this.lyrics = null
+        this.setEffect(null)
         this.emitLive()
         this.handBack(this.devices.map((d) => d.id))
         this.schedule()
@@ -148,6 +161,16 @@ export class PixelEngine implements PixelControl {
       case 'lyricsStop':
         this.lyrics = null
         break
+      case 'effect':
+        this.test = null
+        this.setEffect(cmd.effect ? normalizeEffect(cmd.effect) : null)
+        break
+      case 'effectColors':
+        if (this.effect) this.effect = normalizeEffect({ ...this.effect, colors: cmd.colors })
+        else if (cmd.fallback) this.setEffect(normalizeEffect({ ...cmd.fallback, colors: cmd.colors }))
+        else return
+        this.test = null
+        break
     }
     this.retarget(before)
     this.emitLive()
@@ -163,6 +186,32 @@ export class PixelEngine implements PixelControl {
   close(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.soundOff?.()
+    this.soundOff = null
+  }
+
+  private setEffect(effect: PixelEffect | null): void {
+    // Same style again (a recolor, a speed change) keeps its motion going.
+    if (!effect || effect.style !== this.effect?.style) {
+      this.effectStarted = performance.now()
+      this.effects.reset()
+    }
+    this.effect = effect
+    this.listen()
+  }
+
+  /** Take the show's audio analysis only while an effect follows it. */
+  private listen(): void {
+    const want = !!this.effect && effectReacts(this.effect)
+    if (want && !this.soundOff && this.sink.sound) this.soundOff = this.sink.sound((f) => this.sound.frame(f, this.safe.enabled))
+    else if (!want && this.soundOff) {
+      this.soundOff()
+      this.soundOff = null
+    }
+  }
+
+  private effectTargets(): PixelDevice[] {
+    return this.effect ? effectDevices(this.effect, this.devices) : []
   }
 
   /** The walls lyrics go to: the chosen ones, or every matrix. */
@@ -187,6 +236,7 @@ export class PixelEngine implements PixelControl {
   private targets(): string[] {
     const ids = new Set(this.testTargets())
     if (this.lyrics) for (const d of this.lyricWalls()) ids.add(d.id)
+    for (const d of this.effectTargets()) ids.add(d.id)
     return [...ids]
   }
 
@@ -246,7 +296,7 @@ export class PixelEngine implements PixelControl {
         cached = { key, layout: layoutLyric(text, opts, song!.direction, d.pixels) }
         this.layouts.set(d.id, cached)
       }
-      drawLyric(out, d.pixels, cached.layout, hexRgb(opts.color), opts.align, opts.scrollSpeed, now - this.lyricStarted)
+      drawLyric(out, d.pixels, cached.layout, this.lyricColor(), opts.align, opts.scrollSpeed, now - this.lyricStarted)
     }
     this.lyricNow.set(d.id, out)
     const from = this.lyricFrom.get(d.id)
@@ -260,6 +310,26 @@ export class PixelEngine implements PixelControl {
     return mixed
   }
 
+  /** The words' color: as set, or the running effect's first color (e.g. the team color). */
+  private lyricColor(): [number, number, number] {
+    const opts = this.lyricsSettings
+    const c = opts.colorFrom === 'effect' && this.effect && this.effect.style !== 'rainbow' ? this.effect.colors[0] : opts.color
+    return hexRgb(c)
+  }
+
+  /** The words over the effect, which dims to the backdrop level behind them. */
+  private overEffect(text: Uint8Array, effect: Uint8Array): Uint8Array {
+    const back = Math.min(100, Math.max(0, this.lyricsSettings.backdrop ?? 20)) / 100
+    const [r, g, b] = this.lyricColor()
+    const full = Math.max(1, r, g, b)
+    const out = new Uint8Array(text.length)
+    for (let i = 0; i < text.length; i += 3) {
+      const a = Math.min(1, Math.max(text[i], text[i + 1], text[i + 2]) / full)
+      for (let c = 0; c < 3; c++) out[i + c] = Math.round(effect[i + c] * back * (1 - a) + text[i + c])
+    }
+    return out
+  }
+
   private tick(): void {
     const now = performance.now()
     const dt = Math.min(250, now - this.lastTick || FRAME_MS)
@@ -270,27 +340,32 @@ export class PixelEngine implements PixelControl {
     const done: string[] = []
     const testing = this.testTargets()
     const walls = this.lyrics ? this.lyricWalls().map((d) => d.id) : []
+    if (this.soundOff) this.sound.quiet(dt)
+    const effect = this.effect ? this.effects.render(this.effect, this.effectTargets(), now - this.effectStarted, dt, this.sound) : null
     for (const d of this.devices) {
-      const drawing = testing.includes(d.id) || walls.includes(d.id)
+      const lit = effect?.get(d.id)
+      const drawing = testing.includes(d.id) || walls.includes(d.id) || !!lit
       if (!drawing && !this.leaving.has(d.id)) continue
       const n = pixelCount(d.pixels) * 3
       const target = testing.includes(d.id)
         ? renderTest(this.test!.pattern, d.pixels, now - this.testStarted)
         : walls.includes(d.id)
-          ? this.lyricFrame(d, now)
-          : new Uint8Array(n)
+          ? lit
+            ? this.overEffect(this.lyricFrame(d, now), lit)
+            : this.lyricFrame(d, now)
+          : (lit ?? new Uint8Array(n))
       const cap = Math.min(100, Math.max(10, d.pixels.maxBrightness || 100)) / 100
       let shown = this.shown.get(d.id)
       if (!shown) {
         shown = new Float32Array(n)
         this.shown.set(d.id, shown)
       }
-      let lit = false
+      let on = false
       for (let i = 0; i < n; i++) {
         const want = target[i] * cap
         const diff = want - shown[i]
         shown[i] = Math.abs(diff) <= step ? want : shown[i] + Math.sign(diff) * step
-        if (shown[i] >= 0.5) lit = true
+        if (shown[i] >= 0.5) on = true
       }
       const bytes = Uint8Array.from(shown, (v) => Math.round(v))
       const last = this.sent.get(d.id)
@@ -298,7 +373,7 @@ export class PixelEngine implements PixelControl {
         out[d.id] = bytes
         this.sent.set(d.id, { bytes, at: now })
       }
-      if (!drawing && !lit) done.push(d.id)
+      if (!drawing && !on) done.push(d.id)
     }
     if (Object.keys(out).length) this.sink.send(out)
     if (done.length) this.handBack(done)
@@ -322,11 +397,6 @@ export class PixelEngine implements PixelControl {
     const live = this.getLive()
     this.liveListeners.forEach((f) => f(live))
   }
-}
-
-function hexRgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.replace('#', ''), 16) || 0
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

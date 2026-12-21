@@ -1,4 +1,4 @@
-import { type AppSettings, type DeviceAction, type LyricsCommand, type PixelStatus, type Scene, type SoundFrame, type TileAction, fixtureEnd, lyricsCommand } from '@shared/types'
+import { type AppSettings, type DeviceAction, type PixelCommand, type PixelLive, type PixelStatus, type Scene, type SoundFrame, type TileAction, fixtureEnd, lyricsCommand, pixelsCommand } from '@shared/types'
 import type { Store } from '../store'
 import { DmxOutput } from './dmx'
 import { MusicLights } from './music'
@@ -23,8 +23,8 @@ export class Integrations {
     private readonly store: Store,
     private readonly onError: (msg: string) => void,
     onPixelStatus: (status: Record<string, PixelStatus>) => void,
-    /** Lyrics run in the desktop window's pixel engine; this hands them over. */
-    private readonly onLyrics: (cmd: LyricsCommand) => void
+    /** Lyrics and pixel effects run in the desktop window's pixel engine; this hands them over and reports what it shows. */
+    private readonly pixelEngine: { command: (cmd: PixelCommand) => void; live: () => PixelLive }
   ) {
     this.dmx = new DmxOutput(onError)
     this.spotify = new SpotifyClient(store)
@@ -60,8 +60,12 @@ export class Integrations {
       const channels = this.dmx.snapshot(Math.max(0, ...fixtures.map(fixtureEnd)))
       if (channels.length) actions.push({ type: 'dmx', channels, fadeMs: 0 })
     }
+    // A pixel effect that's running is part of the look; devices it (or lyrics) draws on can't be read back from WLED.
+    const live = this.pixelEngine.live()
+    if (live.effect) actions.push({ type: 'pixels', op: 'effect', effect: live.effect })
+    const streaming = this.pixels.snapshot()
     await Promise.all(
-      this.store.settings.integrations.wled.map(async (device) => {
+      this.store.settings.integrations.wled.filter((d) => !streaming[d.id]?.streaming).map(async (device) => {
         try {
           const state = await captureWled(device)
           actions.push({ type: 'wled', deviceId: device.id, mode: 'state', state, preset: 1, color: '#ffffff', brightness: 255, effect: 0, fadeMs: 0 })
@@ -139,9 +143,13 @@ export class Integrations {
         const cmd = lyricsCommand(action)
         if (!cmd) throw new Error('Lyrics: choose a song for this action')
         if (cmd.type === 'lyricsLoad' && !this.store.songs.some((s) => s.id === cmd.songId)) throw new Error('Lyrics: that song was deleted')
-        this.onLyrics(cmd)
+        this.pixelEngine.command(cmd)
         return
       }
+      case 'pixels':
+        if (!integrations.wled.some((d) => d.pixels)) throw new Error('Pixel effect: no pixel devices yet (Settings → Lighting → a WLED device\'s Pixels)')
+        this.pixelEngine.command(pixelsCommand(action))
+        return
       case 'scene': {
         const scene = this.store.scenes.find((s) => s.id === action.sceneId)
         if (!scene) throw new Error('Scene: choose a scene for this action')

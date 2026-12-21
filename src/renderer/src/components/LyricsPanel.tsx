@@ -283,10 +283,21 @@ export function LyricsPanel({ state, api, engine, fill = false }: { state: AppSt
             <option value="fade">Fade between lines</option>
             <option value="cut">Cut between lines</option>
           </select>
-          <label className="flex items-center gap-1.5 text-xs" title="Text color">
-            <input type="color" value={lyrics.color} onChange={(e) => setLyrics({ color: e.target.value })} className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0" />
-            Color
-          </label>
+          <span className="flex items-center gap-1.5 text-xs">
+            {lyrics.colorFrom !== 'effect' && (
+              <input type="color" value={lyrics.color} onChange={(e) => setLyrics({ color: e.target.value })} className="h-6 w-8 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0" aria-label="Text color" />
+            )}
+            <select
+              value={lyrics.colorFrom ?? 'set'}
+              onChange={(e) => setLyrics({ colorFrom: e.target.value as LyricsSettings['colorFrom'] })}
+              className={`${sel} min-w-0 flex-1`}
+              aria-label="Where the text color comes from"
+              title="Effect color: the words take the running ✨ effect's first color, e.g. the team color picked there"
+            >
+              <option value="set">Color</option>
+              <option value="effect">Effect's color</option>
+            </select>
+          </span>
           <label className="flex items-center gap-1.5 text-xs" title="Hebrew vowel points (nikud). Off by default: they don't fit at this size.">
             <input type="checkbox" checked={lyrics.keepMarks} onChange={(e) => setLyrics({ keepMarks: e.target.checked })} className="accent-sky-400" />
             Keep nikud

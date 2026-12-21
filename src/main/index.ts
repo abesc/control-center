@@ -3,7 +3,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
-import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, LyricsCommand, PixelLive, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, Song, SoundFrame, Tile } from '@shared/types'
+import type { AppSettings, AppState, BoardSettings, CueList, DeviceAction, FreesoundResult, PixelCommand, PixelLive, FreesoundSearch, ImageResult, PlaybackState, RemoteCommand, Scene, Song, SoundFrame, Tile } from '@shared/types'
 import { errorText, Integrations } from './integrations'
 import { memeQuery, queryFromTitle, saveFromBytes, saveFromClipboard, saveFromUrl, saveImage, searchImages, thumbnails } from './images'
 import { fineTuneStatus, runningApps, setAppVolume, toggleAppMute } from './finetune'
@@ -49,13 +49,13 @@ const integrations = new Integrations(store, reportError, (status) => {
   win?.webContents.send('pixels:status', status)
   pixelWin?.webContents.send('pixels:status', status)
   lightsWin?.webContents.send('pixels:status', status)
-}, lyrics)
+}, { command: pixelCommand, live: () => pixelLive })
 
-/** What the pixel engine last reported as live, for the remote. */
-let pixelLive: PixelLive = { test: null, lyrics: null }
+/** What the pixel engine last reported as live, for the remote and scene capture. */
+let pixelLive: PixelLive = { test: null, lyrics: null, effect: null }
 
-/** Lyrics run in the desktop window's pixel engine, like the Lights window's commands. */
-function lyrics(cmd: LyricsCommand): void {
+/** Lyrics and effects run in the desktop window's pixel engine, like the Lights window's commands. */
+function pixelCommand(cmd: PixelCommand): void {
   win?.webContents.send('pixels:control', { type: 'command', cmd })
 }
 
@@ -80,7 +80,7 @@ const remote = new RemoteServer({
 
 function sendCommand(cmd: RemoteCommand): void {
   // Audio plays in the desktop window, so remote commands are forwarded there.
-  if (cmd.type === 'lyrics') lyrics(cmd.cmd)
+  if (cmd.type === 'lyrics') pixelCommand(cmd.cmd)
   else win?.webContents.send('remote:command', cmd)
 }
 

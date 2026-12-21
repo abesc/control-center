@@ -396,6 +396,7 @@ export class AudioEngine {
   private lastPeak = 0
   private cueListeners = new Set<(tileId: string, cue: TimedCue) => void>()
   private frameListener: ((frame: SoundFrame) => void) | null = null
+  private readonly frameSubs = new Set<(frame: SoundFrame) => void>()
 
   onCue(cb: (tileId: string, cue: TimedCue) => void): () => void {
     this.cueListeners.add(cb)
@@ -407,6 +408,12 @@ export class AudioEngine {
     this.frameListener = cb
   }
 
+  /** Also receive sound frames (pixel effects that follow the music), alongside the listener above. */
+  onSoundFrame(cb: (frame: SoundFrame) => void): () => void {
+    this.frameSubs.add(cb)
+    return () => this.frameSubs.delete(cb)
+  }
+
   /** Which sounds drive the lights; applies to sounds started from now on. */
   setLightsSounds(sounds: MusicLightsSettings['sounds']): void {
     this.lightsSounds = sounds
@@ -415,7 +422,11 @@ export class AudioEngine {
   private tick(): void {
     for (const v of this.voices) v.check()
     this.fireCues()
-    if (this.frameListener) this.frameListener(this.analyse())
+    if (this.frameListener || this.frameSubs.size) {
+      const frame = this.analyse()
+      this.frameListener?.(frame)
+      this.frameSubs.forEach((f) => f(frame))
+    }
   }
 
   private fireCues(): void {

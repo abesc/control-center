@@ -12,6 +12,12 @@ import { type PixelStatus, type WledDevice, pixelCount } from '@shared/types'
  *
  * Packet layout from WLED's wled00/e131.cpp handleDDPPacket and
  * src/dependencies/e131/ESPAsyncE131.h.
+ *
+ * WLED doesn't gamma-correct streamed pixels by default ("Disable realtime gamma
+ * correction" is on), so frames get gamma 2.2 here; the renderer and the preview
+ * work in screen colors. WLED also scales streamed pixels by its own brightness,
+ * so a device's brightness goes to full while streaming (dimming happens here)
+ * and back to what it was when it's handed back.
  */
 
 const DDP_HEADER_LEN = 10
@@ -21,6 +27,9 @@ const DDP_FLAGS_VER1 = 0x40
 const DDP_FLAGS_PUSH = 0x01
 const DDP_TYPE_RGB24 = 0x0b
 const DDP_ID_DISPLAY = 1
+
+/** Screen colors to LED levels: gamma 2.2, keeping any lit value lit. */
+export const GAMMA = Uint8Array.from({ length: 256 }, (_, v) => (v === 0 ? 0 : Math.max(1, Math.round(255 * Math.pow(v / 255, 2.2)))))
 
 const STATUS_EVERY_MS = 4000
 const STREAMING_FOR_MS = 2000
@@ -56,6 +65,8 @@ export class PixelOutput {
   private sequence = 0
   private readonly lastFrame = new Map<string, number>()
   private readonly status = new Map<string, PixelStatus>()
+  /** Each streaming device's own brightness, to give back. */
+  private readonly savedBri = new Map<string, number>()
   private timer: NodeJS.Timeout | null = null
 
   constructor(
@@ -87,8 +98,10 @@ export class PixelOutput {
       this.lastFrame.set(id, now)
       if (!wasStreaming) this.publish()
       if (this.simulate) continue
+      if (!wasStreaming) void this.takeOver(device)
       // Never send more pixels than the layout has, whatever arrived.
-      const bytes = rgb.subarray(0, pixelCount(device.pixels) * 3)
+      const bytes = rgb.slice(0, pixelCount(device.pixels) * 3)
+      for (let i = 0; i < bytes.length; i++) bytes[i] = GAMMA[bytes[i]]
       const socket = this.open()
       for (const p of ddpPackets(bytes, this.sequence)) socket.send(p, device.pixels.port || 4048, udpHost(device.host))
     }
@@ -100,14 +113,37 @@ export class PixelOutput {
     this.publish()
     if (this.simulate) return
     for (const device of this.devices.filter((d) => ids.includes(d.id))) {
+      const bri = this.savedBri.get(device.id)
+      this.savedBri.delete(device.id)
       fetch(`http://${device.host}/json/state`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ live: false }),
+        body: JSON.stringify(bri !== undefined ? { live: false, bri } : { live: false }),
         signal: AbortSignal.timeout(2000)
       }).catch(() => {
         /* unreachable: its own realtime timeout hands it back anyway */
       })
+    }
+  }
+
+  /** Full brightness on the device while streaming, remembering its own. */
+  private async takeOver(device: WledDevice): Promise<void> {
+    try {
+      if (!this.savedBri.has(device.id)) {
+        const res = await fetch(`http://${device.host}/json/state`, { signal: AbortSignal.timeout(2000) })
+        const state = (await res.json()) as { bri?: number }
+        if (typeof state.bri === 'number' && !this.savedBri.has(device.id)) this.savedBri.set(device.id, state.bri)
+      }
+      // Released meanwhile: leave it alone.
+      if (!this.isStreaming(device.id, Date.now())) return
+      await fetch(`http://${device.host}/json/state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bri: 255 }),
+        signal: AbortSignal.timeout(2000)
+      })
+    } catch {
+      /* unreachable: frames still go out, and the status shows it */
     }
   }
 
@@ -136,7 +172,10 @@ export class PixelOutput {
           const res = await fetch(`http://${d.host}/json/info`, { signal: AbortSignal.timeout(2500) })
           if (!res.ok) throw new Error(String(res.status))
           const info = (await res.json()) as { live?: boolean; ver?: string; leds?: { count?: number; matrix?: { w: number; h: number } } }
+          const was = this.status.get(d.id)?.reachable
           this.status.set(d.id, { reachable: true, streaming: false, live: !!info.live, ledCount: info.leds?.count, matrix: info.leds?.matrix, version: info.ver })
+          // Back after a dropout (maybe a restart, at its own brightness): full brightness again while streaming.
+          if (was === false && !this.simulate && this.isStreaming(d.id, Date.now())) void this.takeOver(d)
         } catch {
           this.status.set(d.id, { reachable: false, streaming: false, live: false })
         }

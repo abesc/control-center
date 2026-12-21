@@ -22,7 +22,7 @@ import { TOURS, type TourName } from '@/lib/tour'
 import { useHeaderFit } from '@/lib/useHeaderFit'
 import { useDesktop } from '@/lib/useDesktop'
 import { usePixelEngine } from '@/lib/pixels/usePixels'
-import { SongsContext } from '@/components/ActionEditor'
+import { LiveEffectContext, SongsContext } from '@/components/ActionEditor'
 import { shortMidi, useMidi } from '@/lib/useMidi'
 
 const MIN_COLUMNS = 2
@@ -31,10 +31,11 @@ const MAX_COLUMNS = 16
 export function DesktopApp() {
   const {
     api, state, playback, cuePlayback, trigger, stopAll, errors, dismissError, leveling,
-    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues
+    getWaveform, getWaveView, previewFrom, previewPosition, stopPreview, seek, togglePause, stopTile, stopFlash, cues, audio
   } = useDesktop()
   // Draws and streams pixels for WLED devices with a pixel layout; keeps running when the dock is closed.
-  const pixelEngine = usePixelEngine(api, state)
+  const pixelEngine = usePixelEngine(api, state, audio)
+  const liveEffect = useCallback(() => pixelEngine.getLive().effect, [pixelEngine])
   const fadeBtn = useRef<HTMLButtonElement>(null)
   const stopBtn = useRef<HTMLButtonElement>(null)
   // Flash the button that just ran, so it's clear the keypress (or pad, or tablet) worked.
@@ -404,6 +405,7 @@ export function DesktopApp() {
 
   return (
     <SongsContext.Provider value={state.songs}>
+    <LiveEffectContext.Provider value={liveEffect}>
     <div className="flex h-full flex-col">
       {/* One row that never wraps. As the window narrows, useHeaderFit gives things up in order; Master, Fade All and Stop All stay. */}
       <header ref={headerRef} className="group/bar flex h-12 shrink-0 flex-nowrap items-center gap-4 border-b border-slate-800 bg-slate-950 px-4 data-[fit~=compact]:gap-2">
@@ -823,6 +825,7 @@ export function DesktopApp() {
         />
       )}
     </div>
+    </LiveEffectContext.Provider>
     </SongsContext.Provider>
   )
 }

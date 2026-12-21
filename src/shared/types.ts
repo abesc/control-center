@@ -197,8 +197,42 @@ export function lyricsCommand(action: LyricsAction): LyricsCommand | null {
   }
 }
 
+export type PixelsOp = 'effect' | 'colors' | 'stop' | 'handBack'
+
+export const PIXELS_OP_LABELS: Record<PixelsOp, string> = {
+  effect: 'Run an effect',
+  colors: 'Change the colors only',
+  stop: 'Stop the effect',
+  handBack: 'Hand every device back to WLED'
+}
+
+/**
+ * Pixel effects (lib/pixels/effects.ts), drawn in the desktop window like lyrics.
+ * 'colors' keeps whatever effect is running and gives it effect.colors (one-tap team looks);
+ * with nothing running, it starts effect as given.
+ */
+export interface PixelsAction {
+  type: 'pixels'
+  op: PixelsOp
+  effect: PixelEffect
+}
+
+/** The engine command a pixels action stands for. */
+export function pixelsCommand(action: PixelsAction): PixelCommand {
+  switch (action.op) {
+    case 'effect':
+      return { type: 'effect', effect: action.effect }
+    case 'colors':
+      return { type: 'effectColors', colors: action.effect.colors, fallback: action.effect }
+    case 'stop':
+      return { type: 'effect', effect: null }
+    case 'handBack':
+      return { type: 'handBack' }
+  }
+}
+
 /** Actions that run in the main process and talk to hardware or services. */
-export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction | LyricsAction
+export type DeviceAction = DmxAction | WledAction | OutletAction | SpotifyAction | SceneAction | MusicAction | LyricsAction | PixelsAction
 
 /** A saved lighting setup: a named list of actions, recalled together. */
 export interface Scene {
@@ -273,7 +307,8 @@ export const ACTION_LABELS: Record<DeviceAction['type'], string> = {
   outlet: 'Smart outlet',
   spotify: 'Spotify',
   music: 'Music lights',
-  lyrics: 'Lyrics'
+  lyrics: 'Lyrics',
+  pixels: 'Pixel effect'
 }
 
 export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
@@ -283,7 +318,8 @@ export const ACTION_ICONS: Record<DeviceAction['type'], string> = {
   outlet: '🔌',
   spotify: '🟢',
   music: '🎵',
-  lyrics: '🎤'
+  lyrics: '🎤',
+  pixels: '✨'
 }
 
 /**
@@ -506,6 +542,10 @@ export interface LyricsSettings {
   transition: 'cut' | 'fade'
   /** Pixels per second for lines too long to fit. */
   scrollSpeed: number
+  /** Words in the color above, or in the running effect's first color (e.g. the team color). */
+  colorFrom: 'set' | 'effect'
+  /** How bright a running effect stays behind the words, 0..100 %. */
+  backdrop: number
   /** Hebrew vowel points and cantillation marks; off by default, as they don't fit at this size. */
   keepMarks: boolean
 }
@@ -519,8 +559,94 @@ export const DEFAULT_LYRICS: LyricsSettings = {
   align: 'center',
   transition: 'fade',
   scrollSpeed: 24,
+  colorFrom: 'set',
+  backdrop: 20,
   keepMarks: false
 }
+
+/**
+ * solid: the first color (each beat steps to the next when reacting to beats).
+ * fade: slowly through the colors. chase: bands of the colors running along.
+ * rainbow: every hue, moving. sparkle: twinkles in the colors.
+ * vu: a level meter on strips, a spectrum on walls (always follows the music).
+ */
+export type PixelEffectStyle = 'solid' | 'fade' | 'chase' | 'rainbow' | 'sparkle' | 'vu'
+
+export const PIXEL_EFFECT_LABELS: Record<PixelEffectStyle, string> = {
+  solid: 'Solid',
+  fade: 'Fade',
+  chase: 'Chase',
+  rainbow: 'Rainbow',
+  sparkle: 'Sparkle',
+  vu: 'VU meter'
+}
+
+/** off: runs at its own pace. level: brightness follows the music. beat: flashes (and steps colors) on each beat. */
+export type PixelReact = 'off' | 'level' | 'beat'
+
+export const PIXEL_REACT_LABELS: Record<PixelReact, string> = {
+  off: 'No',
+  level: 'Level',
+  beat: 'Beat'
+}
+
+export interface PixelEffect {
+  style: PixelEffectStyle
+  /** #rrggbb, at least one (rainbow ignores them). */
+  colors: string[]
+  /** 0.25..4, 1 is the normal pace. */
+  speed: number
+  /** 5..100 %, under each device's own limit. */
+  brightness: number
+  react: PixelReact
+  /** The devices it runs on, in order along the path; empty means every pixel device, in settings order. */
+  deviceIds: string[]
+  /** Devices run backwards (e.g. down the second stick). */
+  reversed: string[]
+  /** One run through the devices in order, so a chase goes up one stick, across the wall and on; or the same on each. */
+  span: boolean
+}
+
+export const DEFAULT_PIXEL_EFFECT: PixelEffect = {
+  style: 'chase',
+  colors: ['#ff0040', '#00b0ff'],
+  speed: 1,
+  brightness: 100,
+  react: 'off',
+  deviceIds: [],
+  reversed: [],
+  span: true
+}
+
+/** Named colors for one-tap looks: teams for color war, age groups. */
+export interface PixelPalette {
+  id: string
+  name: string
+  colors: { name: string; color: string }[]
+}
+
+export const DEFAULT_PIXEL_PALETTES: PixelPalette[] = [
+  {
+    id: 'teams',
+    name: 'Teams',
+    colors: [
+      { name: 'Red', color: '#ff1030' },
+      { name: 'Blue', color: '#1060ff' },
+      { name: 'Green', color: '#10d040' },
+      { name: 'Yellow', color: '#ffc800' }
+    ]
+  },
+  {
+    id: 'ages',
+    name: 'Age groups',
+    colors: [
+      { name: 'Group 1', color: '#ff6000' },
+      { name: 'Group 2', color: '#a020ff' },
+      { name: 'Group 3', color: '#00d0c0' },
+      { name: 'Group 4', color: '#ff40a0' }
+    ]
+  }
+]
 
 /** What's on the wall: a song and its step. -1 is before the first line, lines.length after the last. */
 export interface LyricsLive {
@@ -540,6 +666,7 @@ export interface PixelTest {
 export interface PixelLive {
   test: PixelTest | null
   lyrics: LyricsLive | null
+  effect: PixelEffect | null
 }
 
 /** Everything that can drive the pixel engine (the desktop window, the Lights window, later the tablet and cues). */
@@ -553,6 +680,10 @@ export type PixelCommand =
   /** Dark while keeping the place; toggles without a value. */
   | { type: 'lyricsBlank'; blank?: boolean }
   | { type: 'lyricsStop' }
+  /** Run an effect (replacing the one running), or stop it with null. */
+  | { type: 'effect'; effect: PixelEffect | null }
+  /** Recolor the running effect; with none running, start fallback. */
+  | { type: 'effectColors'; colors: string[]; fallback?: PixelEffect }
 
 /** The lyrics part of PixelCommand: what the remote, Companion, MIDI and actions may send. */
 export type LyricsCommand = Extract<PixelCommand, { type: 'lyricsLoad' | 'lyricsStep' | 'lyricsBlank' | 'lyricsStop' }>
@@ -605,6 +736,8 @@ export interface IntegrationSettings {
   pixels: {
     /** Draw frames and show them in the preview without sending anything. */
     simulate: boolean
+    /** One-tap looks in ✨ Effects. */
+    palettes: PixelPalette[]
   }
   lyrics: LyricsSettings
   spotify: {
@@ -1041,7 +1174,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       sounds: 'all'
     },
     flashSafe: { enabled: false, rampMs: 1000 },
-    pixels: { simulate: false },
+    pixels: { simulate: false, palettes: DEFAULT_PIXEL_PALETTES },
     lyrics: DEFAULT_LYRICS,
     spotify: { clientId: '', deviceId: '' }
   }
