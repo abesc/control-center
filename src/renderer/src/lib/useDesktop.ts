@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { boardOf } from '@shared/paths'
 import { type AppState, type ClickMode, type PlaybackState, type RemoteCommand, QUIET_CLICK_MODES } from '@shared/types'
 import { AudioEngine } from '@/audio/engine'
-import { measureTile, needsMeasuring } from '@/audio/leveler'
+import { autoTrimStart, measureTile, needsMeasuring } from '@/audio/leveler'
 import { applyTheme } from './theme'
 import { useCues } from './useCues'
 
@@ -67,17 +67,25 @@ export function useDesktop() {
   // Auto-level: measure each sound file's loudness once, in the background.
   const [leveling, setLeveling] = useState<{ done: number; total: number } | null>(null)
   const measuring = useRef(false)
+  const latestTiles = useRef<AppState['tiles']>({})
+  latestTiles.current = state?.tiles ?? {}
   useEffect(() => {
     if (!state || measuring.current) return
     const queue = Object.values(state.tiles).filter(needsMeasuring)
     if (!queue.length) return
     measuring.current = true
+    const autoTrim = state.settings.autoTrim
     void (async () => {
       let done = 0
       setLeveling({ done, total: queue.length })
       for (const tile of queue) {
         const loudness = await measureTile(engine, tile)
-        await api.updateTile(tile.id, { loudness })
+        // The tile as it is now, not as it was when the batch started: it may have been
+        // trimmed or edited by hand while earlier sounds were being measured.
+        const now = latestTiles.current[tile.id] ?? tile
+        // A new sound (never measured) that starts with silence: trim it, if that's on.
+        const start = autoTrim && !now.loudness ? autoTrimStart(now, loudness) : null
+        await api.updateTile(tile.id, start === null ? { loudness } : { loudness, actions: now.actions.map((a) => (a.type === 'audio' ? { ...a, trimStartSec: start } : a)) })
         setLeveling({ done: ++done, total: queue.length })
         await new Promise((r) => setTimeout(r, 30)) // let playback breathe
       }

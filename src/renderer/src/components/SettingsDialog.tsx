@@ -269,6 +269,22 @@ function GeneralTab({ state, api, audio }: { state: AppState; api: DesktopApi; a
         </p>
       </section>
       <section>
+        <span className={label}>Auto trim</span>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={settings.autoTrim}
+            onChange={(e) => void api.updateSettings({ autoTrim: e.target.checked })}
+            className="accent-sky-400"
+          />
+          Trim the silence before new sounds start
+        </label>
+        <p className={hint}>
+          When a new sound is first measured, its start moves to just before it gets audible (20 ms before it comes within 40 dB of its
+          loudest moment). Sounds trimmed by hand are never changed. For sounds already on the board: ✂ Trim sounds → ✨ Auto-trim.
+        </p>
+      </section>
+      <section>
         <span className={label}>Fade All time (ms)</span>
         <NumberInput min={0} step={100} className={field} value={settings.fadeAllMs} onCommit={(v) => void api.updateSettings({ fadeAllMs: v })} />
         <p className={hint}>

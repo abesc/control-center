@@ -1004,6 +1004,8 @@ export interface TileLoudness {
   trim?: [number, number | null]
   /** Length of the whole file. */
   durationSec?: number
+  /** Where the sound starts in the whole file, just before it gets audible: what Auto trim uses. 0 when it starts at once. */
+  startSec?: number
   /** Waveform of the trimmed part, for tiles: loudest point per slice, one WAVE_CHARS character each (0-63). */
   wave?: string
   /** The same from older versions: 48 points, 0-100. Drawn until the sound is measured again. */
@@ -1096,6 +1098,8 @@ export interface AppSettings {
   mono: { main: boolean; cue: boolean }
   /** Auto-level every sound to the same average loudness. */
   normalize: { enabled: boolean; targetLufs: number }
+  /** Trim the silence before new sounds start, when they're first measured. */
+  autoTrim: boolean
   clicks: ClickSettings
   theme: ThemeSettings
   tileDisplay: TileDisplay
@@ -1351,6 +1355,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fadeAllMs: 2000,
   mono: { main: false, cue: false },
   normalize: { enabled: true, targetLufs: -16 },
+  autoTrim: true,
   theme: { background: '#0b0f17', accent: '#38bdf8', accentText: false },
   tileDisplay: DEFAULT_TILE_DISPLAY,
   tileStyle: 'colorful',

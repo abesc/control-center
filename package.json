@@ -1,6 +1,6 @@
 {
   "name": "control-center",
-  "version": "0.4.0",
+  "version": "0.4.3",
   "private": true,
   "description": "Soundboard and show control for camp events",
   "main": "./out/main/index.js",

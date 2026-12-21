@@ -128,6 +128,43 @@ export function measureLoudness(channels: Float32Array[], sampleRate: number): L
   return { lufs: lufsOf(mean(gated)), peakDb }
 }
 
+/** How far below the sound's loudest moment counts as silence. */
+const START_BELOW_PEAK_DB = 40
+/** Quieter than this always counts as silence (noise floor). */
+const START_FLOOR_DB = -70
+/** Left before the sound gets audible, so nothing of its attack is lost. */
+const START_LEAD_SEC = 0.02
+
+/**
+ * Where a sound starts: the first 5 ms window within 40 dB of the file's loudest
+ * window, less 20 ms. Matches how sounds were trimmed by hand (measured on 49 hand
+ * trims of leading silence: they sat a median 7 ms, and mostly 0-25 ms, before
+ * that point). Returns 0 for sounds that start at once, or are silent.
+ */
+export function findSoundStart(channels: Float32Array[], sampleRate: number): number {
+  const length = channels[0]?.length ?? 0
+  const win = Math.max(1, Math.round(sampleRate * 0.005))
+  const count = Math.floor(length / win)
+  if (!count) return 0
+  const energy = new Float32Array(count)
+  let peak = 0
+  for (let w = 0; w < count; w++) {
+    let sum = 0
+    for (const ch of channels) for (let i = w * win, end = i + win; i < end; i++) sum += ch[i] * ch[i]
+    energy[w] = sum / (win * channels.length)
+    if (energy[w] > peak) peak = energy[w]
+  }
+  if (peak <= 0) return 0
+  const threshold = Math.max(peak * Math.pow(10, -START_BELOW_PEAK_DB / 10), Math.pow(10, START_FLOOR_DB / 10))
+  for (let w = 0; w < count; w++) {
+    if (energy[w] >= threshold) {
+      const start = (w * win) / sampleRate - START_LEAD_SEC
+      return start > 0.01 ? Math.round(start * 1000) / 1000 : 0
+    }
+  }
+  return 0
+}
+
 /**
  * A compact waveform for drawing on a tile: the loudest sample in each of
  * `count` equal slices, scaled 0-63 against the clip's own loudest moment so

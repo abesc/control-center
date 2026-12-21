@@ -372,6 +372,7 @@ export function TileEditor({
                 onPreviewFrom={onPreviewFrom}
                 onStopPreview={onStopPreview}
                 onChange={setAudio}
+                autoStart={tile.loudness?.mtimeMs === tile.mtimeMs ? tile.loudness.startSec : undefined}
               />
 
               <div>
